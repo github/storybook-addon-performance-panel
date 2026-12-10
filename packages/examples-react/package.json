@@ -9,8 +9,8 @@
   "dependencies": {
     "@github-ui/storybook-addon-performance-panel": "*",
     "@github-ui/storybook-config": "*",
-    "@primer/primitives": "^11.10.0",
-    "@storybook/addon-docs": "^11.0.0-rc.3",
+    "@primer/primitives": "^11.10.1",
+    "@storybook/addon-docs": "^11.0.3",
     "@storybook/react-vite": "*",
     "react": "^19.3.0",
     "react-dom": "^19.3.1",
