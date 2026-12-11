@@ -107,7 +107,7 @@
   "peerDependencies": {
     "@storybook/icons": "^2.0.0",
     "@storybook/react": "^11.0.0",
-    "react": "^19",
+    "react": "^18 || ^19",
     "storybook": "^11.0.0"
   },
   "peerDependenciesMeta": {

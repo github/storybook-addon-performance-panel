@@ -81,11 +81,11 @@ import {
 } from '@github-ui/storybook-addon-performance-panel/test'
 ```
 
-Use `enableHeadlessCollection()` / `disableHeadlessCollection()` to control background collection in automated runs, `getStoryMetrics()` to read the current `PerformanceMetrics` snapshot, `getStoryPerformanceReport()` to produce a v2 `PerformanceReport`, and `evaluatePerformanceReport()` to evaluate findings against thresholds.
+Use `enableHeadlessCollection()` / `disableHeadlessCollection()` to control background collection in automated runs, `getStoryMetrics()` to read the current `StoryMetricsSnapshot` (`{ storyId, metrics, profilers }`), `getStoryPerformanceReport()` to produce a v2 `PerformanceReport`, `evaluatePerformanceReport()` to evaluate findings against thresholds, and `formatPerformanceFindings()` to format findings for logs or assertions. Reports include `measurement` metadata (`collecting`, `observedFrames`, `windowMs`, `frameBudget`) and return `status: 'insufficient-data'` instead of a false `'passed'` when collectors were not running.
 
 ### Storybook 11 `afterEach` reporting and Vitest
 
-When headless collection is active or a story sets `parameters: { performancePanel: { report: true } }`, the addon attaches a structured v2 `PerformanceReport` during Storybook 11's `afterEach` hook via:
+When headless collection is active or a story sets `parameters: { performancePanel: { report: true } }`, the addon waits for 2 animation frames (plus optional `parameters.performancePanel.settleMs`) and attaches a structured v2 `PerformanceReport` during Storybook 11's `afterEach` hook via:
 
 ```ts
 context.reporting.addReport({
@@ -102,20 +102,32 @@ context.reporting.addReport({
 
 The preview iframe exposes `window.__STORYBOOK_PERFORMANCE__` with:
 
-- `getReport()`: returns a structured v2 `PerformanceReport`
-- `getMetrics()`: returns the latest `PerformanceMetrics` snapshot
+- `getReport()`: returns a structured v2 `PerformanceReport | null`
+- `getMetrics()`: returns the latest `StoryMetricsSnapshot | null` (`{ storyId, metrics, profilers }`)
 - `enableHeadlessCollection()` / `disableHeadlessCollection()`: toggles headless collection in the browser session
 
-### Dev-server HTTP endpoint for live MCP / agent tooling
+### Dev-server HTTP JSON bridge for live MCP / agent tooling
 
-While the Storybook dev server is running, request:
+`/__performance-panel/report` is an HTTP JSON bridge exposed by Storybook's dev server for MCP tools and AI agents (it is not an MCP Streamable HTTP server itself). While the Storybook dev server is running, request:
 
 ```
 GET /__performance-panel/report
-GET /__performance-panel/report?collectMs=1000&timeout=5000
+GET /__performance-panel/report?collectMs=1000&timeout=5000&reset=1&storyId=components-button--primary
 ```
 
-The endpoint communicates over Storybook's server channel to gather a live report from the active preview session.
+Query parameters:
+
+- `collectMs` (`0..5000`, default `0`): collect metrics for a measurement window before evaluating the report
+- `timeout` (`100..10000`, default `2000`): maximum wait time in addition to `collectMs`
+- `reset` (`1` or `true`): reset accumulated metrics before collecting/evaluating
+- `storyId`: target a specific open preview tab matching the given story ID
+
+HTTP status codes:
+
+- `200`: evaluated v2 `PerformanceReport` JSON (check `status` for `'passed' | 'warning' | 'failed' | 'insufficient-data'`)
+- `404`: no monitored story is currently active in preview
+- `409`: the story changed while collecting a windowed report (`reason: 'story-changed'`)
+- `503`: server channel unavailable or timed out waiting for preview response
 
 ## Architecture
 

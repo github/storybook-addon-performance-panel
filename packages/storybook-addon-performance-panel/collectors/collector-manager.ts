@@ -77,6 +77,7 @@ export class CollectorManager {
   #state: DecoratorState
   #lastCleanedStoryId: string | null = null
   #overheadTelemetry: OverheadTelemetry | undefined
+  #refreshContainerFn: (() => void) | null = null
 
   /**
    * Create a new CollectorManager.
@@ -224,6 +225,14 @@ export class CollectorManager {
   }
 
   /**
+   * Immediately recalculate container metrics (such as DOM element count),
+   * bypassing the MutationObserver throttle if a container is observed.
+   */
+  refreshContainerMetrics(): void {
+    this.#refreshContainerFn?.()
+  }
+
+  /**
    * Observe a container element for DOM mutations and track element count.
    * Sets up a MutationObserver with throttled counting to avoid performance impact.
    *
@@ -238,6 +247,10 @@ export class CollectorManager {
     this.collectors.paint.setContainer(container)
 
     const countElements = () => {
+      if (countTimeout) {
+        clearTimeout(countTimeout)
+        countTimeout = null
+      }
       const elementCount = container.querySelectorAll('*').length
       this.#state.domElements = elementCount
       this.#overheadTelemetry?.recordScan('manager.dom-elements', elementCount + 1)
@@ -253,6 +266,8 @@ export class CollectorManager {
         this.#overheadTelemetry?.setPendingWork('manager.dom-count', 1)
       }
     }
+
+    this.#refreshContainerFn = countElements
 
     // Initial count
     countElements()
@@ -272,7 +287,13 @@ export class CollectorManager {
 
     return () => {
       observer.disconnect()
-      if (countTimeout) clearTimeout(countTimeout)
+      if (countTimeout) {
+        clearTimeout(countTimeout)
+        countTimeout = null
+      }
+      if (this.#refreshContainerFn === countElements) {
+        this.#refreshContainerFn = null
+      }
       this.#overheadTelemetry?.setPendingWork('manager.dom-count', 0)
       this.collectors.style.setContainer(null)
       this.collectors.paint.setContainer(null)

@@ -37,25 +37,42 @@ export interface PerformanceFinding {
   profilerId?: string
 }
 
+/** Data-quality and collection context for an evaluated performance report. */
+export interface PerformanceMeasurementInfo {
+  collecting: boolean
+  observedFrames: number
+  windowMs: number
+  frameBudget: number
+}
+
 /** Structured, LLM/MCP-friendly performance evaluation report for a story. */
 export interface PerformanceReport {
   version: 2
   storyId: string
-  status: 'passed' | 'warning' | 'failed'
+  status: 'passed' | 'warning' | 'failed' | 'insufficient-data'
+  measurement: PerformanceMeasurementInfo
   metrics: PerformanceReportMetrics
   profilers: Record<string, ReactMetrics>
   findings: PerformanceFinding[]
+}
+
+/** Optional collection metadata passed to `evaluatePerformanceReport`. */
+export interface EvaluatePerformanceReportOptions {
+  collecting?: boolean
+  windowMs?: number
 }
 
 // ============================================================================
 // Threshold Check Tables
 // ============================================================================
 
+type ThresholdResolver = number | ((frameBudget: number) => number)
+
 interface MetricThresholdCheck<TKey extends string> {
   metric: TKey
   label: string
-  good: number
-  warning: number
+  good: ThresholdResolver
+  warning: ThresholdResolver
   higherIsBetter?: boolean
 }
 
@@ -67,20 +84,16 @@ type NumericBrowserMetricKey = {
   [K in keyof PerformanceReportMetrics]: PerformanceReportMetrics[K] extends number | null ? K : never
 }[keyof PerformanceReportMetrics]
 
-/**
- * Supplemental thresholds for metrics without explicit constants in `THRESHOLDS`.
- * Values follow Lighthouse / Web Vitals guidance (FID 100/300ms, DOM 1500/3000 nodes).
- */
-const REPORT_THRESHOLDS = {
-  FID_GOOD: 100,
-  FID_WARNING: 300,
-  DOM_ELEMENTS_WARNING: 1500,
-  DOM_ELEMENTS_DANGER: 3000,
-  SCRIPT_LOAD_TIME_WARNING: 500,
-  SCRIPT_LOAD_TIME_DANGER: 1500,
-  REACT_RENDER_COUNT_WARNING: 20,
-  REACT_RENDER_COUNT_DANGER: 50,
-} as const
+function roundToTwoDecimals(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+function resolveThreshold(threshold: ThresholdResolver, frameBudget: number): number {
+  return typeof threshold === 'function' ? threshold(frameBudget) : threshold
+}
+
+const frameBudgetGoodThreshold = (frameBudget: number): number => roundToTwoDecimals(frameBudget * 2)
+const frameBudgetWarningThreshold = (frameBudget: number): number => roundToTwoDecimals(frameBudget * 4)
 
 const BROWSER_METRIC_CHECKS: readonly MetricThresholdCheck<NumericBrowserMetricKey>[] = [
   {
@@ -93,8 +106,8 @@ const BROWSER_METRIC_CHECKS: readonly MetricThresholdCheck<NumericBrowserMetricK
   {
     metric: 'maxFrameTime',
     label: 'Max Frame Time',
-    good: THRESHOLDS.FRAME_TIME_TARGET,
-    warning: THRESHOLDS.FRAME_TIME_WARNING,
+    good: frameBudgetGoodThreshold,
+    warning: frameBudgetWarningThreshold,
   },
   {
     metric: 'inferredDroppedFrames',
@@ -111,8 +124,8 @@ const BROWSER_METRIC_CHECKS: readonly MetricThresholdCheck<NumericBrowserMetricK
   {
     metric: 'firstInputDelay',
     label: 'First Input Delay',
-    good: REPORT_THRESHOLDS.FID_GOOD,
-    warning: REPORT_THRESHOLDS.FID_WARNING,
+    good: THRESHOLDS.FID_GOOD,
+    warning: THRESHOLDS.FID_WARNING,
   },
   {
     metric: 'longTasks',
@@ -129,8 +142,8 @@ const BROWSER_METRIC_CHECKS: readonly MetricThresholdCheck<NumericBrowserMetricK
   {
     metric: 'loafCount',
     label: 'Long Animation Frames',
-    good: 0,
-    warning: THRESHOLDS.LOAF_COUNT_WARNING,
+    good: THRESHOLDS.LOAF_COUNT_WARNING,
+    warning: THRESHOLDS.LOAF_COUNT_DANGER,
   },
   {
     metric: 'totalLoafBlockingDuration',
@@ -159,14 +172,14 @@ const BROWSER_METRIC_CHECKS: readonly MetricThresholdCheck<NumericBrowserMetricK
   {
     metric: 'domElements',
     label: 'DOM Elements',
-    good: REPORT_THRESHOLDS.DOM_ELEMENTS_WARNING,
-    warning: REPORT_THRESHOLDS.DOM_ELEMENTS_DANGER,
+    good: THRESHOLDS.DOM_ELEMENTS_WARNING,
+    warning: THRESHOLDS.DOM_ELEMENTS_DANGER,
   },
   {
     metric: 'scriptResourceLoadTime',
     label: 'Script Resource Load Time',
-    good: REPORT_THRESHOLDS.SCRIPT_LOAD_TIME_WARNING,
-    warning: REPORT_THRESHOLDS.SCRIPT_LOAD_TIME_DANGER,
+    good: THRESHOLDS.SCRIPT_LOAD_TIME_WARNING,
+    warning: THRESHOLDS.SCRIPT_LOAD_TIME_DANGER,
   },
   {
     metric: 'layerPromotionCandidates',
@@ -187,8 +200,8 @@ const REACT_METRIC_CHECKS: readonly ReactMetricThresholdCheck[] = [
   {
     metric: 'reactRenderCount',
     label: 'React Render Count',
-    good: REPORT_THRESHOLDS.REACT_RENDER_COUNT_WARNING,
-    warning: REPORT_THRESHOLDS.REACT_RENDER_COUNT_DANGER,
+    good: THRESHOLDS.REACT_RENDER_COUNT_WARNING,
+    warning: THRESHOLDS.REACT_RENDER_COUNT_DANGER,
     unit: 'count',
   },
   {
@@ -201,8 +214,8 @@ const REACT_METRIC_CHECKS: readonly ReactMetricThresholdCheck[] = [
   {
     metric: 'maxCommitLag',
     label: 'Max Commit Lag',
-    good: THRESHOLDS.FRAME_TIME_TARGET,
-    warning: THRESHOLDS.FRAME_TIME_WARNING,
+    good: frameBudgetGoodThreshold,
+    warning: frameBudgetWarningThreshold,
     unit: 'milliseconds',
   },
 ]
@@ -236,15 +249,26 @@ export function evaluatePerformanceReport(
   storyId: string,
   metrics: PerformanceMetrics,
   profilers: Record<string, ReactMetrics> = {},
+  options?: EvaluatePerformanceReportOptions,
 ): PerformanceReport {
   const reportMetrics = stripHistorySeries(metrics)
   const findings: PerformanceFinding[] = []
+
+  const frameBudget =
+    metrics.frameBudget !== null && metrics.frameBudget > 0 ? metrics.frameBudget : THRESHOLDS.FRAME_TIME_TARGET
+  const observedFrames = metrics.observedFrameIntervals
+  const hasProfilers = Object.keys(profilers).length > 0
+  const hasDomElements = metrics.domElements !== null && metrics.domElements > 0
+  const collecting = options?.collecting ?? (observedFrames > 0 || hasDomElements || hasProfilers)
+  const windowMs = options?.windowMs ?? 0
 
   for (const check of BROWSER_METRIC_CHECKS) {
     const value = reportMetrics[check.metric]
     if (value === null || value <= 0) continue
 
-    const status = getStatusVariant(value, check.good, check.warning, check.higherIsBetter)
+    const good = resolveThreshold(check.good, frameBudget)
+    const warning = resolveThreshold(check.warning, frameBudget)
+    const status = getStatusVariant(value, good, warning, check.higherIsBetter)
     if (status === 'warning' || status === 'error') {
       findings.push({
         metric: check.metric,
@@ -252,7 +276,7 @@ export function evaluatePerformanceReport(
         value,
         unit: PERFORMANCE_METRIC_METADATA[check.metric].unit,
         status,
-        threshold: status === 'error' ? check.warning : check.good,
+        threshold: status === 'error' ? warning : good,
       })
     }
   }
@@ -262,7 +286,9 @@ export function evaluatePerformanceReport(
       const value = reactMetrics[check.metric]
       if (typeof value !== 'number' || value <= 0) continue
 
-      const status = getStatusVariant(value, check.good, check.warning, check.higherIsBetter)
+      const good = resolveThreshold(check.good, frameBudget)
+      const warning = resolveThreshold(check.warning, frameBudget)
+      const status = getStatusVariant(value, good, warning, check.higherIsBetter)
       if (status === 'warning' || status === 'error') {
         findings.push({
           metric: check.metric,
@@ -270,7 +296,7 @@ export function evaluatePerformanceReport(
           value,
           unit: check.unit,
           status,
-          threshold: status === 'error' ? check.warning : check.good,
+          threshold: status === 'error' ? warning : good,
           profilerId,
         })
       }
@@ -279,16 +305,26 @@ export function evaluatePerformanceReport(
 
   findings.sort((a, b) => FINDING_SEVERITY_ORDER[a.status] - FINDING_SEVERITY_ORDER[b.status])
 
-  const status: PerformanceReport['status'] = findings.some(f => f.status === 'error')
+  const hasError = findings.some(f => f.status === 'error')
+  const hasWarning = findings.some(f => f.status === 'warning')
+  const status: PerformanceReport['status'] = hasError
     ? 'failed'
-    : findings.some(f => f.status === 'warning')
+    : hasWarning
       ? 'warning'
-      : 'passed'
+      : !collecting && observedFrames === 0 && !hasProfilers
+        ? 'insufficient-data'
+        : 'passed'
 
   return {
     version: 2,
     storyId,
     status,
+    measurement: {
+      collecting,
+      observedFrames,
+      windowMs,
+      frameBudget,
+    },
     metrics: reportMetrics,
     profilers,
     findings,
@@ -300,6 +336,10 @@ export function evaluatePerformanceReport(
  * `Error` messages when `failOnError: true`.
  */
 export function formatPerformanceFindings(report: PerformanceReport): string {
+  if (report.status === 'insufficient-data') {
+    return `Performance data unavailable for ${report.storyId}: collectors were not running.`
+  }
+
   if (report.findings.length === 0) {
     return `Performance check passed for ${report.storyId}.`
   }

@@ -49,10 +49,10 @@ function getLatestChannelHandler(eventName: string): (...args: unknown[]) => voi
   return match[1] as (...args: unknown[]) => void
 }
 
-function getReportResponses(): {requestId: string; report: unknown}[] {
+function getReportResponses(): {requestId: string; storyId?: string; report: unknown; reason?: string}[] {
   return mockChannel.emit.mock.calls
     .filter((call: unknown[]) => call[0] === PERF_EVENTS.REPORT_RESPONSE)
-    .map((call: unknown[]) => call[1] as {requestId: string; report: unknown})
+    .map((call: unknown[]) => call[1] as {requestId: string; storyId?: string; report: unknown; reason?: string})
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -214,7 +214,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       expect(addReport).not.toHaveBeenCalled()
     })
 
-    it('attaches a version 2 performance report when headless collection is enabled', async () => {
+    it('attaches a version 2 performance report with measurement metadata after settling frames when headless collection is enabled', async () => {
       enableHeadlessCollection()
       const addReport = vi.fn()
       const ctx = makeCtx({id: 'after-each--headless'})
@@ -233,19 +233,33 @@ describe('v2 test API, headless collection, React profiler composition, and repo
           version: 2,
           storyId: 'after-each--headless',
           status: 'passed',
+          measurement: expect.objectContaining({
+            collecting: true,
+            observedFrames: expect.any(Number) as unknown,
+            windowMs: 0,
+            frameBudget: expect.any(Number) as unknown,
+          }) as unknown,
         }) as unknown,
         status: 'passed',
       })
+
+      const call = addReport.mock.calls[0]?.[0] as {result: {measurement: {observedFrames: number}}}
+      expect(call.result.measurement.observedFrames).toBeGreaterThanOrEqual(1)
     })
 
-    it('attaches a version 2 performance report when parameters.performancePanel.report is true', async () => {
+    it('uses an independent report lease for parameters.performancePanel.report that survives disableHeadlessCollection()', async () => {
       const addReport = vi.fn()
       const ctx = makeCtx({
         id: 'after-each--param-report',
-        parameters: {performancePanel: {report: true}},
+        parameters: {performancePanel: {report: true, settleMs: 25}},
       })
       withPerformanceMonitor(() => '<div />', ctx)
 
+      expect(previewCore.getActiveCore()?.manager.isRunning).toBe(true)
+
+      // Disabling headless must NOT stop a story that holds an independent 'report' lease
+      enableHeadlessCollection()
+      disableHeadlessCollection()
       expect(previewCore.getActiveCore()?.manager.isRunning).toBe(true)
 
       await afterEachPerformanceReport({
@@ -260,6 +274,10 @@ describe('v2 test API, headless collection, React profiler composition, and repo
         result: expect.objectContaining({
           version: 2,
           storyId: 'after-each--param-report',
+          measurement: expect.objectContaining({
+            collecting: true,
+            windowMs: 25,
+          }) as unknown,
         }) as unknown,
         status: 'passed',
       })
@@ -323,7 +341,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
   })
 
   describe('PERF_EVENTS.REQUEST_REPORT channel RPC', () => {
-    it('responds immediately when collectMs is 0 without starting collectors', () => {
+    it('responds immediately when collectMs is 0 without starting collectors and marks insufficient-data', () => {
       const storyId = 'rpc--immediate'
       withPerformanceMonitor(() => '<div />', makeCtx({id: storyId}))
       const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
@@ -335,6 +353,34 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       expect(getReportResponses()).toEqual([
         {
           requestId: 'req-0',
+          storyId,
+          report: expect.objectContaining({
+            version: 2,
+            storyId,
+            status: 'insufficient-data',
+            measurement: expect.objectContaining({
+              collecting: false,
+              windowMs: 0,
+            }) as unknown,
+          }) as unknown,
+        },
+      ])
+    })
+
+    it('filters REQUEST_REPORT by storyId and ignores non-matching storyIds silently', () => {
+      const storyId = 'rpc--story-target'
+      withPerformanceMonitor(() => '<div />', makeCtx({id: storyId}))
+      const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
+
+      mockChannel.emit.mockClear()
+      handleRequestReport({requestId: 'req-other', collectMs: 0, storyId: 'rpc--different-story'})
+      expect(getReportResponses()).toEqual([])
+
+      handleRequestReport({requestId: 'req-match', collectMs: 0, storyId})
+      expect(getReportResponses()).toEqual([
+        {
+          requestId: 'req-match',
+          storyId,
           report: expect.objectContaining({version: 2, storyId}) as unknown,
         },
       ])
@@ -366,7 +412,12 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       expect(getReportResponses()).toEqual([
         {
           requestId: 'req-short',
-          report: expect.objectContaining({version: 2, storyId}) as unknown,
+          storyId,
+          report: expect.objectContaining({
+            version: 2,
+            storyId,
+            measurement: expect.objectContaining({collecting: true, windowMs: 50}) as unknown,
+          }) as unknown,
         },
       ])
       expect(previewCore.getActiveCore()?.manager.isRunning).toBe(true)
@@ -380,17 +431,89 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       expect(getReportResponses()).toEqual([
         {
           requestId: 'req-short',
+          storyId,
           report: expect.objectContaining({version: 2, storyId}) as unknown,
         },
         {
           requestId: 'req-long',
-          report: expect.objectContaining({version: 2, storyId}) as unknown,
+          storyId,
+          report: expect.objectContaining({
+            version: 2,
+            storyId,
+            measurement: expect.objectContaining({collecting: true, windowMs: 150}) as unknown,
+          }) as unknown,
         },
       ])
       expect(previewCore.getActiveCore()?.manager.isRunning).toBe(false)
     })
 
-    it('responds immediately with report: null when the current story has parameters.performancePanel.disable: true', () => {
+    it('honors collectMs window even when headless collection is already active and supports reset: true', () => {
+      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+
+      const storyId = 'rpc--already-active'
+      enableHeadlessCollection()
+      withPerformanceMonitor(() => '<div />', makeCtx({id: storyId}))
+      const core = previewCore.getActiveCore()
+      if (!core) {
+        throw new Error('Expected active core to exist')
+      }
+      expect(core.manager.isRunning).toBe(true)
+
+      const resetSpy = vi.spyOn(core, 'reset')
+      const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
+
+      mockChannel.emit.mockClear()
+      handleRequestReport({requestId: 'req-window', collectMs: 100, reset: true})
+
+      expect(resetSpy).toHaveBeenCalledOnce()
+      expect(getReportResponses()).toHaveLength(0)
+
+      vi.advanceTimersByTime(99)
+      expect(getReportResponses()).toHaveLength(0)
+
+      vi.advanceTimersByTime(1)
+      expect(getReportResponses()).toEqual([
+        {
+          requestId: 'req-window',
+          storyId,
+          report: expect.objectContaining({
+            version: 2,
+            storyId,
+            measurement: expect.objectContaining({collecting: true, windowMs: 100}) as unknown,
+          }) as unknown,
+        },
+      ])
+      expect(core.manager.isRunning).toBe(true)
+    })
+
+    it('emits reason: story-changed immediately for pending report requests when stop() is called', () => {
+      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+
+      const storyId = 'rpc--story-changes-mid-window'
+      withPerformanceMonitor(() => '<div />', makeCtx({id: storyId}))
+      const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
+
+      mockChannel.emit.mockClear()
+      handleRequestReport({requestId: 'req-pending', collectMs: 300})
+      expect(getReportResponses()).toHaveLength(0)
+
+      // Switching to another story stops the previous core
+      withPerformanceMonitor(() => '<div />', makeCtx({id: 'rpc--next-story'}))
+
+      expect(getReportResponses()).toEqual([
+        {
+          requestId: 'req-pending',
+          report: null,
+          reason: 'story-changed',
+        },
+      ])
+
+      // Advancing past the original timer must not emit a duplicate response
+      vi.advanceTimersByTime(500)
+      expect(getReportResponses()).toHaveLength(1)
+    })
+
+    it('responds immediately with report: null and reason: no-active-story when the current story has parameters.performancePanel.disable: true', () => {
       withPerformanceMonitor(() => '<div />', makeCtx({id: 'rpc--active-first'}))
       withPerformanceMonitor(
         () => '<div />',
@@ -405,7 +528,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       mockChannel.emit.mockClear()
       handleRequestReport({requestId: 'req-disabled', collectMs: 200})
 
-      expect(getReportResponses()).toEqual([{requestId: 'req-disabled', report: null}])
+      expect(getReportResponses()).toEqual([{requestId: 'req-disabled', report: null, reason: 'no-active-story'}])
     })
   })
 })

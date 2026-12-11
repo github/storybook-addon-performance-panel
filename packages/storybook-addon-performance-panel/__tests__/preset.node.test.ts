@@ -68,12 +68,17 @@ function createFakeResponse(): FakeResponse {
   return response
 }
 
-function getLastReportRequest(channel: FakeServerChannel): {requestId: string; collectMs: number} {
+function getLastReportRequest(channel: FakeServerChannel): {
+  requestId: string
+  collectMs: number
+  reset: boolean
+  storyId?: string
+} {
   const call = channel.emitted.filter(entry => entry.eventName === PERF_EVENTS.REQUEST_REPORT).at(-1)
   if (!call) {
     throw new Error('Expected REQUEST_REPORT to have been emitted')
   }
-  return call.args[0] as {requestId: string; collectMs: number}
+  return call.args[0] as {requestId: string; collectMs: number; reset: boolean; storyId?: string}
 }
 
 describe('preset', () => {
@@ -202,7 +207,7 @@ describe('preset', () => {
       expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
     })
 
-    it('returns 404 JSON when preview responds with report: null', () => {
+    it('returns 404 JSON after grace window when a single disabled preview responds with report: null', () => {
       const channel = new FakeServerChannel()
       const handler = createReportMiddleware(() => channel)
       const req = new FakeRequest(PERFORMANCE_REPORT_ENDPOINT)
@@ -211,11 +216,117 @@ describe('preset', () => {
       handler(req, res)
 
       const {requestId} = getLastReportRequest(channel)
-      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report: null})
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report: null, reason: 'no-active-story'})
+
+      expect(res.writableEnded).toBe(false)
+      vi.advanceTimersByTime(149)
+      expect(res.writableEnded).toBe(false)
+      vi.advanceTimersByTime(1)
 
       expect(res.statusCode).toBe(404)
       expect(res.headers['cache-control']).toBe('no-store')
       expect(res.json()).toEqual({error: expect.any(String) as unknown})
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
+    })
+
+    it('lets an active tab beat a disabled tab null response within the grace window', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+      const req = new FakeRequest(PERFORMANCE_REPORT_ENDPOINT)
+      const res = createFakeResponse()
+
+      handler(req, res)
+
+      const {requestId} = getLastReportRequest(channel)
+      // Disabled tab responds first with null
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report: null, reason: 'no-active-story'})
+      expect(res.writableEnded).toBe(false)
+
+      vi.advanceTimersByTime(50)
+      const report = {version: 2, storyId: 'button--primary', status: 'passed', findings: []}
+      // Active tab responds within grace window
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, storyId: 'button--primary', report})
+
+      expect(res.statusCode).toBe(200)
+      expect(res.json()).toEqual(report)
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
+
+      // Advancing past grace window does not overwrite response
+      vi.advanceTimersByTime(500)
+      expect(res.endCalls).toBe(1)
+    })
+
+    it('defers null 404 grace window by collectMs so a disabled tab does not abort an active tab collecting window', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+      const req = new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500`)
+      const res = createFakeResponse()
+
+      handler(req, res)
+
+      const {requestId} = getLastReportRequest(channel)
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report: null, reason: 'no-active-story'})
+
+      vi.advanceTimersByTime(499)
+      expect(res.writableEnded).toBe(false)
+
+      const report = {version: 2, storyId: 'button--primary', status: 'passed', findings: []}
+      vi.advanceTimersByTime(1)
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, storyId: 'button--primary', report})
+
+      expect(res.statusCode).toBe(200)
+      expect(res.json()).toEqual(report)
+    })
+
+    it('forwards storyId and reset query params on REQUEST_REPORT', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+
+      const res1 = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?storyId=%20button--primary%20&reset=1`), res1)
+      expect(getLastReportRequest(channel)).toMatchObject({
+        collectMs: 0,
+        reset: true,
+        storyId: 'button--primary',
+      })
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId: getLastReportRequest(channel).requestId,
+        storyId: 'button--primary',
+        report: {version: 2, storyId: 'button--primary'},
+      })
+      expect(res1.statusCode).toBe(200)
+
+      const res2 = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?reset=true&storyId=   `), res2)
+      expect(getLastReportRequest(channel)).toMatchObject({
+        collectMs: 0,
+        reset: true,
+        storyId: undefined,
+      })
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId: getLastReportRequest(channel).requestId,
+        report: {version: 2},
+      })
+      expect(res2.statusCode).toBe(200)
+    })
+
+    it('returns 409 immediately when preview reports reason: story-changed', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+      const req = new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500`)
+      const res = createFakeResponse()
+
+      handler(req, res)
+
+      const {requestId} = getLastReportRequest(channel)
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report: null, reason: 'story-changed'})
+
+      expect(res.statusCode).toBe(409)
+      expect(res.headers['cache-control']).toBe('no-store')
+      expect(res.json()).toEqual({
+        error: expect.any(String) as unknown,
+        reason: 'story-changed',
+      })
       expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
     })
 

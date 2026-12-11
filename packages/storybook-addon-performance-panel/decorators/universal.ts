@@ -27,7 +27,6 @@ import type {PerformancePanelParameters} from '../core/performance-types'
 import {
   ensureReportChannelListener,
   getActiveCore,
-  getStoryPerformanceReport,
   isHeadlessCollectionEnabled,
   PerformanceMonitorCore,
   setActiveCore,
@@ -39,6 +38,9 @@ import {
 
 /** Maximum time (ms) to wait for #storybook-root to appear in the DOM. */
 const ROOT_DISCOVERY_TIMEOUT_MS = 5_000
+
+/** Maximum settle wait (ms) for `afterEachPerformanceReport`. */
+const MAX_SETTLE_MS = 5_000
 
 /**
  * Wait for `#storybook-root` to appear in the DOM, then call `onFound`.
@@ -129,7 +131,7 @@ export const withPerformanceMonitor: DecoratorFunction = (storyFn, ctx): Rendere
   }
 
   if (params?.report === true) {
-    core.acquireCollection('headless')
+    core.acquireCollection('report')
   }
 
   return storyFn()
@@ -144,6 +146,21 @@ interface StoryReportingLike {
   }) => void | Promise<void>
 }
 
+function waitForAnimationFrames(count: number): Promise<void> {
+  return new Promise(resolve => {
+    let remaining = count
+    const step = () => {
+      remaining -= 1
+      if (remaining <= 0) {
+        resolve()
+      } else {
+        requestAnimationFrame(step)
+      }
+    }
+    requestAnimationFrame(step)
+  })
+}
+
 /**
  * Storybook `afterEach` hook that evaluates the active story's performance
  * metrics and attaches a structured `performance` report via
@@ -155,8 +172,23 @@ export async function afterEachPerformanceReport(context: StoryContext): Promise
   if (params?.disable) return
   if (!isHeadlessCollectionEnabled() && !params?.report) return
 
-  const report = getStoryPerformanceReport()
-  if (report?.storyId !== context.id) return
+  if (getActiveCore()?.storyId !== context.id) return
+
+  const rawSettleMs = typeof params?.settleMs === 'number' && Number.isFinite(params.settleMs) ? params.settleMs : 0
+  const settleMs = Math.max(0, Math.min(MAX_SETTLE_MS, rawSettleMs))
+
+  if (typeof requestAnimationFrame === 'function') {
+    await waitForAnimationFrames(2)
+  }
+  if (settleMs > 0) {
+    await new Promise(resolve => setTimeout(resolve, settleMs))
+  }
+
+  const core = getActiveCore()
+  if (core?.storyId !== context.id) return
+
+  core.refreshContainerMetrics()
+  const report = core.getReport(settleMs)
 
   const reporting = context.reporting as StoryReportingLike | undefined
   if (reporting?.addReport) {
@@ -164,7 +196,7 @@ export async function afterEachPerformanceReport(context: StoryContext): Promise
       type: 'performance',
       version: 2,
       result: report,
-      status: report.status,
+      status: report.status === 'insufficient-data' ? 'warning' : report.status,
     })
   }
 

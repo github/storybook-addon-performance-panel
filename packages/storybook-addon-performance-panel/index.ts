@@ -6,7 +6,12 @@ const start = () => definePreviewAddon(addonAnnotations)
 export default start
 
 // Public API for manual per-story usage (framework-agnostic)
-export type {PerformanceFinding, PerformanceReport, PerformanceReportMetrics} from './core/performance-report'
+export type {
+  PerformanceFinding,
+  PerformanceMeasurementInfo,
+  PerformanceReport,
+  PerformanceReportMetrics,
+} from './core/performance-report'
 export {evaluatePerformanceReport, formatPerformanceFindings} from './core/performance-report'
 export type {
   AttributionRect,

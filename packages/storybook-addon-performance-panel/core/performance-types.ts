@@ -171,6 +171,10 @@ export const THRESHOLDS = {
   INPUT_LATENCY_GOOD: 16,
   /** Input latency above this needs attention (ms) */
   INPUT_LATENCY_WARNING: 50,
+  /** First Input Delay below this is good - Core Web Vital (ms) */
+  FID_GOOD: 100,
+  /** First Input Delay above this is poor - Core Web Vital (ms) */
+  FID_WARNING: 300,
   /** INP below this is good - Core Web Vital (ms) */
   INP_GOOD: 200,
   /** INP above this is poor - Core Web Vital (ms) */
@@ -227,6 +231,10 @@ export const THRESHOLDS = {
   REACT_RENDER_GOOD: 8,
   /** React render time above this is slow (ms) */
   REACT_RENDER_WARNING: 16,
+  /** React render count above this needs attention */
+  REACT_RENDER_COUNT_WARNING: 20,
+  /** React render count above this is excessive */
+  REACT_RENDER_COUNT_DANGER: 50,
   /** Render cascades above this is problematic */
   CASCADE_WARNING: 3,
   /** Slow updates above this needs attention */
@@ -253,6 +261,14 @@ export const THRESHOLDS = {
   // ─────────────────────────────────────────────────────────────────────────
   // Observers (informational)
   // ─────────────────────────────────────────────────────────────────────────
+  /** DOM element count above this needs attention */
+  DOM_ELEMENTS_WARNING: 1500,
+  /** DOM element count above this is excessive */
+  DOM_ELEMENTS_DANGER: 3000,
+  /** Cumulative script resource load time above this needs attention (ms) */
+  SCRIPT_LOAD_TIME_WARNING: 500,
+  /** Cumulative script resource load time above this is slow (ms) */
+  SCRIPT_LOAD_TIME_DANGER: 1500,
   /** CSS var changes above this is excessive */
   CSS_VAR_CHANGES_WARNING: 50,
   /** Layer-promotion candidate count above this needs attention */
@@ -800,6 +816,8 @@ export interface PerformancePanelParameters {
   report?: boolean
   /** When true (and reporting is active), throws in `afterEach` if any metric reaches error status. */
   failOnError?: boolean
+  /** Optional settle wait in ms after 2 animation frames before `afterEach` evaluates the report (default `0`, clamped `0..5000`). */
+  settleMs?: number
 }
 
 /** Status variant for color-coded display */

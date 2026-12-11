@@ -58,13 +58,52 @@ describe('evaluatePerformanceReport', () => {
     expect(input.memoryHistory).toEqual([42, 43, 44])
   })
 
-  it('returns version 2, passed status, and empty findings for default and healthy metrics', () => {
+  it('returns insufficient-data when collectors were not running and no frames or profilers were observed', () => {
     const defaultReport = evaluatePerformanceReport('story--default', DEFAULT_METRICS)
     expect(defaultReport.version).toBe(2)
     expect(defaultReport.storyId).toBe('story--default')
-    expect(defaultReport.status).toBe('passed')
+    expect(defaultReport.status).toBe('insufficient-data')
     expect(defaultReport.findings).toEqual([])
     expect(defaultReport.profilers).toEqual({})
+    expect(defaultReport.measurement).toEqual({
+      collecting: false,
+      observedFrames: 0,
+      windowMs: 0,
+      frameBudget: THRESHOLDS.FRAME_TIME_TARGET,
+    })
+
+    const explicitIdle = evaluatePerformanceReport(
+      'story--idle',
+      makeMetrics({fps: 60, observedFrameIntervals: 0}),
+      {},
+      {collecting: false, windowMs: 0},
+    )
+    expect(explicitIdle.status).toBe('insufficient-data')
+    expect(explicitIdle.measurement.collecting).toBe(false)
+    expect(explicitIdle.measurement.observedFrames).toBe(0)
+  })
+
+  it('returns version 2, passed status, measurement info, and empty findings for steady 60Hz and healthy metrics', () => {
+    const steady60HzReport = evaluatePerformanceReport(
+      'story--steady-60hz',
+      makeMetrics({
+        fps: 60,
+        frameTime: 16.7,
+        maxFrameTime: 16.8,
+        frameBudget: 16.67,
+        observedFrameIntervals: 60,
+      }),
+      {},
+      {collecting: true, windowMs: 1000},
+    )
+    expect(steady60HzReport.status).toBe('passed')
+    expect(steady60HzReport.findings).toEqual([])
+    expect(steady60HzReport.measurement).toEqual({
+      collecting: true,
+      observedFrames: 60,
+      windowMs: 1000,
+      frameBudget: 16.67,
+    })
 
     const healthyProfilers = {
       'Story(story--healthy)': makeReactMetrics({
@@ -79,7 +118,8 @@ describe('evaluatePerformanceReport', () => {
       'story--healthy',
       makeMetrics({
         fps: 60,
-        maxFrameTime: 16,
+        maxFrameTime: 16.8,
+        observedFrameIntervals: 30,
         inpMs: 120,
         longTasks: 0,
         layoutShiftScore: 0.05,
@@ -92,6 +132,84 @@ describe('evaluatePerformanceReport', () => {
     expect(healthyReport.status).toBe('passed')
     expect(healthyReport.findings).toEqual([])
     expect(healthyReport.profilers).toEqual(healthyProfilers)
+    expect(healthyReport.measurement).toEqual({
+      collecting: true,
+      observedFrames: 30,
+      windowMs: 0,
+      frameBudget: THRESHOLDS.FRAME_TIME_TARGET,
+    })
+  })
+
+  it('scales maxFrameTime and maxCommitLag thresholds dynamically from frameBudget', () => {
+    // 60Hz default (frameBudget = 16.67 -> good = 33.34, warning = 66.68)
+    const warn60Hz = evaluatePerformanceReport(
+      'story--60hz-warn',
+      makeMetrics({
+        fps: 60,
+        maxFrameTime: 40,
+        observedFrameIntervals: 30,
+      }),
+    )
+    expect(warn60Hz.status).toBe('warning')
+    expect(warn60Hz.findings).toEqual([
+      expect.objectContaining({
+        metric: 'maxFrameTime',
+        value: 40,
+        status: 'warning',
+        threshold: 33.34,
+      }),
+    ])
+
+    const fail60Hz = evaluatePerformanceReport(
+      'story--60hz-fail',
+      makeMetrics({
+        fps: 60,
+        maxFrameTime: 70,
+        observedFrameIntervals: 30,
+      }),
+    )
+    expect(fail60Hz.status).toBe('failed')
+    expect(fail60Hz.findings).toEqual([
+      expect.objectContaining({
+        metric: 'maxFrameTime',
+        value: 70,
+        status: 'error',
+        threshold: 66.68,
+      }),
+    ])
+
+    // 120Hz display (frameBudget = 8.33 -> good = 16.66, warning = 33.32)
+    const warn120Hz = evaluatePerformanceReport(
+      'story--120hz-warn',
+      makeMetrics({
+        fps: 120,
+        frameBudget: 8.33,
+        maxFrameTime: 20,
+        observedFrameIntervals: 60,
+      }),
+      {
+        'Story(story--120hz-warn)': makeReactMetrics({
+          maxCommitLag: 40,
+        }),
+      },
+    )
+    expect(warn120Hz.measurement.frameBudget).toBe(8.33)
+    expect(warn120Hz.status).toBe('failed')
+    expect(warn120Hz.findings).toEqual([
+      expect.objectContaining({
+        metric: 'maxCommitLag',
+        value: 40,
+        status: 'error',
+        threshold: 33.32,
+        profilerId: 'Story(story--120hz-warn)',
+      }),
+      expect.objectContaining({
+        metric: 'maxFrameTime',
+        value: 20,
+        status: 'warning',
+        threshold: 16.66,
+      }),
+    ])
   })
 
   it('flags warning and error findings for fps as a higher-is-better metric', () => {
@@ -204,7 +322,7 @@ describe('evaluatePerformanceReport', () => {
         reactPostMountMaxDuration: 12,
         reactRenderCount: 30,
         slowReactUpdates: 2,
-        maxCommitLag: 20,
+        maxCommitLag: 40,
       }),
     })
 
@@ -224,7 +342,7 @@ describe('evaluatePerformanceReport', () => {
           value: 30,
           unit: 'count',
           status: 'warning',
-          threshold: 20,
+          threshold: THRESHOLDS.REACT_RENDER_COUNT_WARNING,
           profilerId: 'Story(story--react-warn)',
         }),
         expect.objectContaining({
@@ -237,10 +355,10 @@ describe('evaluatePerformanceReport', () => {
         }),
         expect.objectContaining({
           metric: 'maxCommitLag',
-          value: 20,
+          value: 40,
           unit: 'milliseconds',
           status: 'warning',
-          threshold: THRESHOLDS.FRAME_TIME_TARGET,
+          threshold: 33.34,
           profilerId: 'Story(story--react-warn)',
         }),
       ]),
@@ -252,7 +370,7 @@ describe('evaluatePerformanceReport', () => {
         reactPostMountMaxDuration: 24,
         reactRenderCount: 60,
         slowReactUpdates: 5,
-        maxCommitLag: 45,
+        maxCommitLag: 75,
       }),
     })
 
@@ -272,7 +390,7 @@ describe('evaluatePerformanceReport', () => {
           value: 60,
           unit: 'count',
           status: 'error',
-          threshold: 50,
+          threshold: THRESHOLDS.REACT_RENDER_COUNT_DANGER,
           profilerId: 'Story(story--react-error)',
         }),
         expect.objectContaining({
@@ -285,10 +403,10 @@ describe('evaluatePerformanceReport', () => {
         }),
         expect.objectContaining({
           metric: 'maxCommitLag',
-          value: 45,
+          value: 75,
           unit: 'milliseconds',
           status: 'error',
-          threshold: THRESHOLDS.FRAME_TIME_WARNING,
+          threshold: 66.68,
           profilerId: 'Story(story--react-error)',
         }),
       ]),
@@ -322,14 +440,24 @@ describe('evaluatePerformanceReport', () => {
     const warningOnlyReport = evaluatePerformanceReport('story--warn-only', makeMetrics({inpMs: 300}))
     expect(warningOnlyReport.status).toBe('warning')
 
-    const passedReport = evaluatePerformanceReport('story--passed', makeMetrics({fps: 60}))
+    const passedReport = evaluatePerformanceReport('story--passed', makeMetrics({fps: 60, observedFrameIntervals: 10}))
     expect(passedReport.status).toBe('passed')
   })
 })
 
 describe('formatPerformanceFindings', () => {
-  it('formats a passing report cleanly', () => {
+  it('formats an insufficient-data report clearly', () => {
     const report = evaluatePerformanceReport('components-button--primary', DEFAULT_METRICS)
+    expect(formatPerformanceFindings(report)).toBe(
+      'Performance data unavailable for components-button--primary: collectors were not running.',
+    )
+  })
+
+  it('formats a passing report cleanly', () => {
+    const report = evaluatePerformanceReport(
+      'components-button--primary',
+      makeMetrics({fps: 60, observedFrameIntervals: 10}),
+    )
     expect(formatPerformanceFindings(report)).toBe('Performance check passed for components-button--primary.')
   })
 

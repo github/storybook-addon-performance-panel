@@ -43,7 +43,7 @@ const MAX_REPORT_COLLECT_MS = 5_000
 // ============================================================================
 
 /** Independent lease holders that keep browser collectors running. */
-export type CollectionConsumer = 'panel' | 'headless' | 'channel'
+export type CollectionConsumer = 'panel' | 'headless' | 'report' | 'channel'
 
 /** Raw metrics and profiler snapshot for the active story. */
 export interface StoryMetricsSnapshot {
@@ -52,7 +52,7 @@ export interface StoryMetricsSnapshot {
   profilers: Record<string, ReactMetrics>
 }
 
-/** Read-only browser bridge exposed on `globalThis.__STORYBOOK_PERFORMANCE__`. */
+/** Browser bridge exposed on `globalThis.__STORYBOOK_PERFORMANCE__`. */
 export interface StorybookPerformanceBridge {
   getMetrics: () => StoryMetricsSnapshot | null
   getReport: () => PerformanceReport | null
@@ -63,6 +63,8 @@ export interface StorybookPerformanceBridge {
 export interface ReportRequestPayload {
   requestId?: string
   collectMs?: number
+  reset?: boolean
+  storyId?: string
 }
 
 declare global {
@@ -174,7 +176,7 @@ export class PerformanceMonitorCore {
 
   private metricsIntervalId: ReturnType<typeof setInterval> | null = null
   private sparklineIntervalId: ReturnType<typeof setInterval> | null = null
-  private pendingReportTimers = new Set<ReturnType<typeof setTimeout>>()
+  private pendingReportRequests = new Map<ReturnType<typeof setTimeout>, string>()
   private containerElement: HTMLElement | null = null
   private containerCleanup: (() => void) | null = null
   private channelCleanups: (() => void)[] = []
@@ -224,15 +226,25 @@ export class PerformanceMonitorCore {
     }
   }
 
+  /** Immediately recalculate container metrics (such as DOM element count). */
+  refreshContainerMetrics(): void {
+    this.manager.refreshContainerMetrics()
+  }
+
   /** Evaluate the current story's performance report. */
-  getReport(): PerformanceReport {
+  getReport(windowMs = 0): PerformanceReport {
     const snapshot = this.getSnapshot()
-    return evaluatePerformanceReport(snapshot.storyId, snapshot.metrics, snapshot.profilers)
+    return evaluatePerformanceReport(snapshot.storyId, snapshot.metrics, snapshot.profilers, {
+      collecting: this.manager.isRunning,
+      windowMs,
+    })
   }
 
   /** Handle a channel `REQUEST_REPORT` payload, optionally collecting for a requested window. */
   handleReportRequest(payload?: ReportRequestPayload): void {
     if (!this.isStarted || !payload?.requestId) return
+
+    if (payload.storyId && payload.storyId !== this.storyId) return
 
     const channel = addons.getChannel()
     const requestId = payload.requestId
@@ -240,23 +252,35 @@ export class PerformanceMonitorCore {
       typeof payload.collectMs === 'number' && Number.isFinite(payload.collectMs) ? payload.collectMs : 0
     const collectMs = Math.max(0, Math.min(MAX_REPORT_COLLECT_MS, rawCollectMs))
 
-    if (collectMs > 0 && !this.consumers.has('panel') && !this.consumers.has('headless')) {
+    if (payload.reset) {
+      this.reset()
+    }
+
+    if (collectMs > 0) {
+      if (!this.manager.isRunning && !payload.reset) {
+        this.reset()
+      }
       this.acquireCollection('channel')
+
       const timerId = setTimeout(() => {
-        this.pendingReportTimers.delete(timerId)
+        this.pendingReportRequests.delete(timerId)
         if (!this.isStarted) return
-        const report = this.getReport()
-        if (this.pendingReportTimers.size === 0) {
+        this.refreshContainerMetrics()
+        const report = this.getReport(collectMs)
+        if (this.pendingReportRequests.size === 0) {
           this.releaseCollection('channel')
         }
-        channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report})
+        channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, storyId: this.storyId, report})
       }, collectMs)
-      this.pendingReportTimers.add(timerId)
+      this.pendingReportRequests.set(timerId, requestId)
       return
     }
 
-    const report = this.getReport()
-    channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report})
+    if (this.manager.isRunning) {
+      this.refreshContainerMetrics()
+    }
+    const report = this.getReport(0)
+    channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, storyId: this.storyId, report})
   }
 
   /** Set up channel listeners. Browser collectors begin when at least one consumer holds a lease. */
@@ -337,10 +361,18 @@ export class PerformanceMonitorCore {
    * Removes channel listeners and clears intervals and pending report timers.
    */
   stop(): void {
-    for (const timerId of this.pendingReportTimers) {
-      clearTimeout(timerId)
+    if (this.pendingReportRequests.size > 0) {
+      const channel = addons.getChannel()
+      for (const [timerId, requestId] of this.pendingReportRequests) {
+        clearTimeout(timerId)
+        channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+          requestId,
+          report: null,
+          reason: 'story-changed',
+        })
+      }
+      this.pendingReportRequests.clear()
     }
-    this.pendingReportTimers.clear()
 
     this.consumers.clear()
     this.isStarted = false
@@ -446,7 +478,11 @@ export function ensureReportChannelListener(): void {
     if (!payload?.requestId) return
 
     if (!shared.activeCore) {
-      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId: payload.requestId, report: null})
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId: payload.requestId,
+        report: null,
+        reason: 'no-active-story',
+      })
       return
     }
 
@@ -504,7 +540,7 @@ export function getStoryPerformanceReport(): PerformanceReport | null {
 }
 
 // ============================================================================
-// Read-Only Browser Bridge
+// Browser Bridge
 // ============================================================================
 
 function installBrowserBridge(): void {

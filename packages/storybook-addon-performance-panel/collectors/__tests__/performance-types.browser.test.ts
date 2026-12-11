@@ -100,6 +100,17 @@ describe('THRESHOLDS', () => {
     expect(THRESHOLDS.DOM_MUTATIONS_PER_SECOND_WARNING).toBe(250)
     expect(THRESHOLDS.DOM_MUTATIONS_PER_SECOND_DANGER).toBe(1000)
   })
+
+  it('has FID, DOM, script load time, and React render count thresholds in correct order', () => {
+    expect(THRESHOLDS.FID_GOOD).toBe(100)
+    expect(THRESHOLDS.FID_WARNING).toBe(300)
+    expect(THRESHOLDS.DOM_ELEMENTS_WARNING).toBe(1500)
+    expect(THRESHOLDS.DOM_ELEMENTS_DANGER).toBe(3000)
+    expect(THRESHOLDS.SCRIPT_LOAD_TIME_WARNING).toBe(500)
+    expect(THRESHOLDS.SCRIPT_LOAD_TIME_DANGER).toBe(1500)
+    expect(THRESHOLDS.REACT_RENDER_COUNT_WARNING).toBe(20)
+    expect(THRESHOLDS.REACT_RENDER_COUNT_DANGER).toBe(50)
+  })
 })
 
 describe('DEFAULT_METRICS', () => {

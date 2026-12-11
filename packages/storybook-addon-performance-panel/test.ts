@@ -43,7 +43,12 @@ export function getStoryPerformanceReport(): PerformanceReport | null {
   return getActiveStoryPerformanceReport()
 }
 
-export type {PerformanceFinding, PerformanceReport, PerformanceReportMetrics} from './core/performance-report'
-export {evaluatePerformanceReport} from './core/performance-report'
+export type {
+  PerformanceFinding,
+  PerformanceMeasurementInfo,
+  PerformanceReport,
+  PerformanceReportMetrics,
+} from './core/performance-report'
+export {evaluatePerformanceReport, formatPerformanceFindings} from './core/performance-report'
 export type {PerformanceMetrics, ReactMetrics} from './core/performance-types'
 export type {StoryMetricsSnapshot} from './core/preview-core'

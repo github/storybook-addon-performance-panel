@@ -27,6 +27,7 @@ const MAX_TIMEOUT_MS = 10_000
 const DEFAULT_COLLECT_MS = 0
 const MIN_COLLECT_MS = 0
 const MAX_COLLECT_MS = 5_000
+const NULL_GRACE_MS = 150
 
 /** Minimal structural channel interface compatible with Storybook's server `Channel`. */
 export interface ServerChannelLike {
@@ -72,7 +73,7 @@ function parseClampedInt(raw: string | null, fallback: number, min: number, max:
 function isMatchingReportResponse(
   payload: unknown,
   requestId: string,
-): payload is {requestId: string; report?: unknown} {
+): payload is {requestId: string; report?: unknown; reason?: unknown; storyId?: unknown} {
   return typeof payload === 'object' && payload !== null && 'requestId' in payload && payload.requestId === requestId
 }
 
@@ -106,9 +107,14 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
       MIN_COLLECT_MS,
       MAX_COLLECT_MS,
     )
+    const resetParam = parsedUrl.searchParams.get('reset')
+    const reset = resetParam === '1' || resetParam === 'true'
+    const rawStoryId = parsedUrl.searchParams.get('storyId')?.trim()
+    const storyId = rawStoryId !== undefined && rawStoryId.length > 0 ? rawStoryId : undefined
 
     const requestId = randomUUID()
     let settled = false
+    let nullGraceTimerId: ReturnType<typeof setTimeout> | null = null
 
     const unsubscribeChannel = () => {
       if (channel.off) {
@@ -128,6 +134,10 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
 
     const cleanup = () => {
       clearTimeout(timeoutId)
+      if (nullGraceTimerId !== null) {
+        clearTimeout(nullGraceTimerId)
+        nullGraceTimerId = null
+      }
       unsubscribeChannel()
       unsubscribeRequest()
     }
@@ -143,10 +153,23 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
 
     const handleResponse = (payload?: unknown) => {
       if (!isMatchingReportResponse(payload, requestId)) return
+      if (storyId && typeof payload.storyId === 'string' && payload.storyId !== storyId) return
+
       if (payload.report !== null && payload.report !== undefined) {
         finish(200, payload.report)
-      } else {
-        finish(404, {error: 'No active story is currently monitored in preview'})
+        return
+      }
+
+      if (payload.reason === 'story-changed') {
+        finish(409, {error: 'Story changed while collecting performance report', reason: 'story-changed'})
+        return
+      }
+
+      if (nullGraceTimerId === null) {
+        const graceDelay = Math.min(collectMs + NULL_GRACE_MS, Math.max(10, timeoutMs + collectMs - 10))
+        nullGraceTimerId = setTimeout(() => {
+          finish(404, {error: 'No active story is currently monitored in preview'})
+        }, graceDelay)
       }
     }
 
@@ -165,7 +188,7 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
       })
     }, timeoutMs + collectMs)
 
-    channel.emit(PERF_EVENTS.REQUEST_REPORT, {requestId, collectMs})
+    channel.emit(PERF_EVENTS.REQUEST_REPORT, {requestId, collectMs, reset, storyId})
   }
 }
 

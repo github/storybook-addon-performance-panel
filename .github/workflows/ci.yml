@@ -93,6 +93,8 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ hashFiles('**/package-lock.json') }}
       - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npx vitest run --project unit
+        working-directory: packages/storybook-addon-performance-panel
       - run: npx vitest run --project browser
         working-directory: packages/storybook-addon-performance-panel
       - run: npm run benchmark

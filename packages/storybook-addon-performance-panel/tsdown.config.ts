@@ -20,7 +20,7 @@ export default defineConfig(async () => {
   } = packageJson
 
   const commonConfig: UserConfig = {
-    clean: false,
+    clean: !isWatch,
     format: ['esm'],
     treeshake: true,
     tsconfig: 'tsconfig.build.json',
