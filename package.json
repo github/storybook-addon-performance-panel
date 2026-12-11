@@ -15,6 +15,7 @@
     "site:dev": "npm run dev -w @github-ui/website",
     "lint": "eslint . --cache",
     "test": "npm test -w @github-ui/storybook-addon-performance-panel",
+    "test:e2e": "node packages/storybook-addon-performance-panel/__tests__/storybook-smoke.ts",
     "tsc": "tsc -b packages/storybook-addon-performance-panel/tsconfig.build.json",
     "tsc:website": "tsc -p packages/website/tsconfig.json",
     "docs": "npm run build && npm run storybook -w @github-ui/examples-react",

@@ -48,7 +48,11 @@ export type PerformanceSummaryMetrics = Omit<
 /** React profiler metrics payload with per-commit lag history omitted. */
 export type ReactSummaryMetrics = Omit<ReactMetrics, 'commitLagHistory'>
 
-/** A single threshold violation detected during report evaluation. */
+/**
+ * A single threshold violation detected during report evaluation.
+ *
+ * @experimental
+ */
 export interface PerformanceFinding {
   metric: keyof PerformanceReportMetrics | keyof ReactMetrics
   label: string
@@ -59,7 +63,11 @@ export interface PerformanceFinding {
   profilerId?: string
 }
 
-/** Data-quality and collection context for an evaluated performance report. */
+/**
+ * Data-quality and collection context for an evaluated performance report.
+ *
+ * @experimental
+ */
 export interface PerformanceMeasurementInfo {
   collecting: boolean
   observedFrames: number
@@ -67,7 +75,11 @@ export interface PerformanceMeasurementInfo {
   frameBudget: number
 }
 
-/** Structured, LLM/MCP-friendly performance evaluation report for a story. */
+/**
+ * Structured, LLM/MCP-friendly performance evaluation report for a story.
+ *
+ * @experimental
+ */
 export interface PerformanceReport {
   version: 2
   storyId: string
@@ -78,7 +90,11 @@ export interface PerformanceReport {
   findings: PerformanceFinding[]
 }
 
-/** Compact performance evaluation report omitting detailed attribution arrays and commit lag history. */
+/**
+ * Compact performance evaluation report omitting detailed attribution arrays and commit lag history.
+ *
+ * @experimental
+ */
 export interface PerformanceReportSummary {
   version: 2
   detail: 'summary'
@@ -90,7 +106,11 @@ export interface PerformanceReportSummary {
   findings: PerformanceFinding[]
 }
 
-/** Optional collection metadata and budget overrides passed to `evaluatePerformanceReport`. */
+/**
+ * Optional collection metadata and budget overrides passed to `evaluatePerformanceReport`.
+ *
+ * @experimental
+ */
 export interface EvaluatePerformanceReportOptions {
   collecting?: boolean
   windowMs?: number
@@ -319,6 +339,8 @@ const FINDING_SEVERITY_ORDER: Record<PerformanceFinding['status'], number> = {
 /**
  * Evaluate raw performance metrics and optional React profiler snapshots into
  * a compact `PerformanceReport` with sorted warning/error findings.
+ *
+ * @experimental
  */
 export function evaluatePerformanceReport(
   storyId: string,
@@ -424,6 +446,8 @@ export function evaluatePerformanceReport(
 /**
  * Produce a compact summary of a `PerformanceReport` by omitting bulky
  * attribution details and per-commit lag histories without mutating the input.
+ *
+ * @experimental
  */
 export function summarizePerformanceReport(report: PerformanceReport): PerformanceReportSummary {
   const summaryMetrics: Partial<PerformanceReportMetrics> = {...report.metrics}
@@ -458,6 +482,8 @@ export function summarizePerformanceReport(report: PerformanceReport): Performan
 /**
  * Format a concise summary of performance findings suitable for assertion or
  * `Error` messages when `failOnError: true`.
+ *
+ * @experimental
  */
 export function formatPerformanceFindings(report: PerformanceReport): string {
   if (report.status === 'insufficient-data') {

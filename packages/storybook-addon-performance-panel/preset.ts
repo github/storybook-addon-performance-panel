@@ -22,7 +22,11 @@ import {
 } from './core/performance-report'
 import {PERF_EVENTS} from './core/performance-types'
 
-/** Dev-server HTTP endpoint that returns the live story's evaluated `PerformanceReport`. */
+/**
+ * Dev-server HTTP endpoint that returns the live story's evaluated `PerformanceReport`.
+ *
+ * @experimental
+ */
 export const PERFORMANCE_REPORT_ENDPOINT = '/__performance-panel/report'
 
 const DEFAULT_TIMEOUT_MS = 2_000
@@ -136,6 +140,8 @@ function isMatchingReportResponse(
  * Create an HTTP middleware handler for `PERFORMANCE_REPORT_ENDPOINT`.
  * Requests a live performance report from the preview iframe over the
  * Storybook server channel and responds with JSON.
+ *
+ * @experimental
  */
 export function createReportMiddleware(getChannel: () => ServerChannelLike | null): ServerRouteHandler {
   let inFlightCount = 0
@@ -338,6 +344,8 @@ export function managerEntries(entry: string[] = []): string[] {
 /**
  * Storybook 11 preset hook that captures the server channel so the dev-server
  * HTTP report endpoint can request live snapshots from the preview iframe.
+ *
+ * @experimental
  */
 export function experimental_serverChannel<T extends ServerChannelLike>(channel: T): T {
   activeServerChannel = channel
@@ -347,6 +355,8 @@ export function experimental_serverChannel<T extends ServerChannelLike>(channel:
 /**
  * Storybook 11 preset hook that registers the zero-dependency JSON snapshot
  * endpoint at `/__performance-panel/report` on the dev server.
+ *
+ * @experimental
  */
 export function experimental_devServer<T extends ServerAppLike>(app: T): T {
   app.get(

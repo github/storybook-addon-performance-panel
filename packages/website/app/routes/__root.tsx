@@ -49,7 +49,7 @@ const NAV: NavSection[] = [
           {label: 'React projects', hash: '#react-projects'},
           {label: 'Writing stories', hash: '#writing-stories'},
           {label: 'React profiling in production', hash: '#react-profiling-in-production'},
-          {label: 'Headless CI & MCP', hash: '#headless-ci-vitest-reporting-and-mcp-collection'},
+          {label: 'Headless CI & MCP', hash: '#headless-ci-vitest-reporting-and-mcp-collection-experimental'},
           {label: 'Element timing', hash: '#element-timing'},
           {label: 'Migrating from v1', hash: '#migrating-from-v1'},
         ],

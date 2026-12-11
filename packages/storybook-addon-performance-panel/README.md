@@ -65,7 +65,9 @@ The performance panel automatically detects the Storybook view mode:
 - **Story/Canvas view**: Full performance metrics are collected and displayed
 - **Docs view**: A message is shown indicating that metrics are optimized for Canvas view, since docs mode renders stories in iframes which affects timing accuracy
 
-## Headless CI, Vitest Reporting & MCP / AI Agent Collection
+## Headless CI, Vitest Reporting & MCP / AI Agent Collection (Experimental)
+
+> **Experimental:** The `./test` helpers, report schema, `parameters.performancePanel` reporting options, browser bridge (`window.__STORYBOOK_PERFORMANCE__`), and `/__performance-panel/report` dev-server endpoint are experimental and may change in v2.x minor releases as Storybook's MCP and Open Services APIs mature.
 
 You can collect structured performance metrics and reports without opening the manager UI:
 

@@ -12,7 +12,9 @@ v2 makes the universal (framework-agnostic) entry the default, moves React Profi
 - **Removed `./components` and `performanceStore`:** Deleted `PerformanceProvider`, `ProfiledComponent`, `ReactProfilerWrapper`, and `performanceStore`. Use the addon decorators (`withPerformanceMonitor` / `withReactProfiler`).
 - **Removed 11 deprecated/placeholder `PerformanceMetrics` fields:** Removed `forcedReflowCount`, `eventListenerCount`, `observerCount`, `droppedFrames`, `paintTime`, `maxPaintTime`, `paintCount`, `paintJitter`, `domMutationsPerFrame`, `scriptEvalTime`, and `compositorLayers`. Use the replacement fields (`loafsWithForcedStyleAndLayout`, `inferredDroppedFrames`, `pointerFrameInterval`, `maxPointerFrameInterval`, `initialPaintMilestones`, `domMutationsPerSecond`, `scriptResourceLoadTime`, `layerPromotionCandidates`). Added `avgInputDelay`, `avgProcessingTime`, and `avgPresentationDelay`.
 
-### New features
+### New features (Experimental)
+
+> **Experimental:** The `./test` helpers, report schema, `parameters.performancePanel` reporting options, browser bridge (`window.__STORYBOOK_PERFORMANCE__`), and `/__performance-panel/report` dev-server endpoint are experimental and may change in v2.x minor releases as Storybook's MCP and Open Services APIs mature.
 
 - **Headless test helpers (`@github-ui/storybook-addon-performance-panel/test`):** Added `enableHeadlessCollection`, `disableHeadlessCollection`, `getStoryMetrics`, `getStoryPerformanceReport`, `evaluatePerformanceReport`, `summarizePerformanceReport`, and `formatPerformanceFindings`.
 - **Per-story and programmatic budget overrides:** Configure `parameters.performancePanel.budgets` (or pass `{ budgets }` to `evaluatePerformanceReport` / `getStoryPerformanceReport` / `getReport` / `getSummaryReport`) with a numeric hard error threshold or `{ warning, error }` bounds.

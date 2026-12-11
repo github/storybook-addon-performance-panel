@@ -12,6 +12,7 @@
  *   getStoryPerformanceReport,
  * } from '@github-ui/storybook-addon-performance-panel/test'
  *
+ * @experimental
  * @module test
  */
 
@@ -24,22 +25,38 @@ import {
   type StoryMetricsSnapshot,
 } from './core/preview-core'
 
-/** Enable headless performance collection across stories even when the panel is closed. */
+/**
+ * Enable headless performance collection across stories even when the panel is closed.
+ *
+ * @experimental
+ */
 export function enableHeadlessCollection(): void {
   setHeadlessCollection(true)
 }
 
-/** Disable headless performance collection across stories. */
+/**
+ * Disable headless performance collection across stories.
+ *
+ * @experimental
+ */
 export function disableHeadlessCollection(): void {
   setHeadlessCollection(false)
 }
 
-/** Compute the raw metrics and React profiler snapshot for the active story. */
+/**
+ * Compute the raw metrics and React profiler snapshot for the active story.
+ *
+ * @experimental
+ */
 export function getStoryMetrics(): StoryMetricsSnapshot | null {
   return getStoryMetricsSnapshot()
 }
 
-/** Evaluate a structured `PerformanceReport` for the active story. */
+/**
+ * Evaluate a structured `PerformanceReport` for the active story.
+ *
+ * @experimental
+ */
 export function getStoryPerformanceReport(options?: {budgets?: PerformanceBudgets}): PerformanceReport | null {
   return getActiveStoryPerformanceReport(options)
 }

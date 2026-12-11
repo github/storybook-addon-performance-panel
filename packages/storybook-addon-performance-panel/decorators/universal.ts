@@ -203,6 +203,8 @@ function isTestRunnerContext(): boolean {
  * Storybook `beforeEach` hook that clears the active core before rerunning
  * the same story in headless/report mode so stale metrics do not leak across
  * distinct test executions.
+ *
+ * @experimental
  */
 export function beforeEachPerformanceReport(context: StoryContext): void {
   const params = context.parameters.performancePanel as PerformancePanelParameters | undefined
@@ -220,6 +222,8 @@ export function beforeEachPerformanceReport(context: StoryContext): void {
  * metrics and attaches a structured `performance` report via
  * `context.reporting.addReport` when headless reporting or `parameters.performancePanel.report`
  * is active.
+ *
+ * @experimental
  */
 export async function afterEachPerformanceReport(context: StoryContext): Promise<void> {
   const params = context.parameters.performancePanel as PerformancePanelParameters | undefined

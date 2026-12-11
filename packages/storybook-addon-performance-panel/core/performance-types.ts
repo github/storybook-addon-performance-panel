@@ -794,13 +794,21 @@ export const DEFAULT_METRICS: PerformanceMetrics = {
 // Story Parameters & Budgets
 // ============================================================================
 
-/** Per-metric warning and error budget thresholds. */
+/**
+ * Per-metric warning and error budget thresholds.
+ *
+ * @experimental
+ */
 export interface PerformanceBudgetOverride {
   warning?: number
   error?: number
 }
 
-/** Metric keys that support budget overrides in `PerformanceReport` evaluation. */
+/**
+ * Metric keys that support budget overrides in `PerformanceReport` evaluation.
+ *
+ * @experimental
+ */
 export type PerformanceBudgetMetricKey =
   | 'fps'
   | 'maxFrameTime'
@@ -828,6 +836,8 @@ export type PerformanceBudgetMetricKey =
  * or `{warning, error}` to customize both bounds.
  * For `fps` (higher is better), values below `warning` warn and below `error` fail.
  * For all other metrics (lower is better), values above `warning` warn and above `error` fail.
+ *
+ * @experimental
  */
 export type PerformanceBudgets = Partial<Record<PerformanceBudgetMetricKey, number | PerformanceBudgetOverride>>
 
@@ -851,13 +861,29 @@ export type PerformanceBudgets = Partial<Record<PerformanceBudgetMetricKey, numb
 export interface PerformancePanelParameters {
   /** When true, skips performance monitoring for this story. */
   disable?: boolean
-  /** When true, collects metrics and attaches a `performance` report in Storybook `afterEach` even when the panel is closed. */
+  /**
+   * When true, collects metrics and attaches a `performance` report in Storybook `afterEach` even when the panel is closed.
+   *
+   * @experimental
+   */
   report?: boolean
-  /** When true (and reporting is active), throws in `afterEach` if any metric reaches error status. */
+  /**
+   * When true (and reporting is active), throws in `afterEach` if any metric reaches error status.
+   *
+   * @experimental
+   */
   failOnError?: boolean
-  /** Optional settle wait in ms after 2 animation frames before `afterEach` evaluates the report (default `0`, clamped `0..5000`). */
+  /**
+   * Optional settle wait in ms after 2 animation frames before `afterEach` evaluates the report (default `0`, clamped `0..5000`).
+   *
+   * @experimental
+   */
   settleMs?: number
-  /** Optional per-metric budget overrides for report evaluation. */
+  /**
+   * Optional per-metric budget overrides for report evaluation.
+   *
+   * @experimental
+   */
   budgets?: PerformanceBudgets
 }
 

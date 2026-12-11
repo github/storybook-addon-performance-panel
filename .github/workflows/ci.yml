@@ -97,6 +97,7 @@ jobs:
         working-directory: packages/storybook-addon-performance-panel
       - run: npx vitest run --project browser
         working-directory: packages/storybook-addon-performance-panel
+      - run: npm run test:e2e
       - run: npm run benchmark
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

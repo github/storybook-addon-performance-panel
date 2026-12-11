@@ -119,7 +119,9 @@ const config: StorybookConfig = {
 
 This uses the profiling build of React DOM which includes Profiler API support with minimal overhead.
 
-## Headless CI, Vitest Reporting, and MCP Collection
+## Headless CI, Vitest Reporting, and MCP Collection (Experimental)
+
+> **Experimental:** The `./test` helpers, report schema, `parameters.performancePanel` reporting options, browser bridge (`window.__STORYBOOK_PERFORMANCE__`), and `/__performance-panel/report` dev-server endpoint are experimental and may change in v2.x minor releases as Storybook's MCP and Open Services APIs mature.
 
 Collect structured performance metrics and reports without opening the manager UI:
 

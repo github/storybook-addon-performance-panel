@@ -54,7 +54,9 @@ export default definePreview({
 
 The performance panel appears as a "⚡ Performance" tab at the bottom of Storybook.
 
-## Headless CI, Vitest Reporting & MCP / AI Agent Collection
+## Headless CI, Vitest Reporting & MCP / AI Agent Collection (Experimental)
+
+> **Experimental:** The `./test` helpers, report schema, `parameters.performancePanel` reporting options, browser bridge (`window.__STORYBOOK_PERFORMANCE__`), and `/__performance-panel/report` dev-server endpoint are experimental and may change in v2.x minor releases as Storybook's MCP and Open Services APIs mature.
 
 Performance data can be collected without opening the manager panel for CI, Vitest runs, and MCP/AI agents:
 

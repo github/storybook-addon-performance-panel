@@ -49,14 +49,22 @@ const MAX_REPORT_COLLECT_MS = 5_000
 /** Independent lease holders that keep browser collectors running. */
 export type CollectionConsumer = 'panel' | 'headless' | 'report' | 'channel'
 
-/** Raw metrics and profiler snapshot for the active story. */
+/**
+ * Raw metrics and profiler snapshot for the active story.
+ *
+ * @experimental
+ */
 export interface StoryMetricsSnapshot {
   storyId: string
   metrics: PerformanceMetrics
   profilers: Record<string, ReactMetrics>
 }
 
-/** Browser bridge exposed on `globalThis.__STORYBOOK_PERFORMANCE__`. */
+/**
+ * Browser bridge exposed on `globalThis.__STORYBOOK_PERFORMANCE__`.
+ *
+ * @experimental
+ */
 export interface StorybookPerformanceBridge {
   getMetrics: () => StoryMetricsSnapshot | null
   getReport: (options?: {budgets?: PerformanceBudgets}) => PerformanceReport | null
@@ -632,17 +640,29 @@ export function isHeadlessCollectionEnabled(): boolean {
   return getSharedState().headlessCollection
 }
 
-/** Compute a raw metrics snapshot for the active story, or `null` if none is active. */
+/**
+ * Compute a raw metrics snapshot for the active story, or `null` if none is active.
+ *
+ * @experimental
+ */
 export function getStoryMetricsSnapshot(): StoryMetricsSnapshot | null {
   return getActiveCore()?.getSnapshot() ?? null
 }
 
-/** Evaluate a structured `PerformanceReport` for the active story, or `null` if none is active. */
+/**
+ * Evaluate a structured `PerformanceReport` for the active story, or `null` if none is active.
+ *
+ * @experimental
+ */
 export function getStoryPerformanceReport(options?: {budgets?: PerformanceBudgets}): PerformanceReport | null {
   return getActiveCore()?.getReport(undefined, options?.budgets) ?? null
 }
 
-/** Evaluate a compact `PerformanceReportSummary` for the active story, or `null` if none is active. */
+/**
+ * Evaluate a compact `PerformanceReportSummary` for the active story, or `null` if none is active.
+ *
+ * @experimental
+ */
 export function getStoryPerformanceSummaryReport(options?: {
   budgets?: PerformanceBudgets
 }): PerformanceReportSummary | null {
