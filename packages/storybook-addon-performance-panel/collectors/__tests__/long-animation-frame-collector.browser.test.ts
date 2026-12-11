@@ -1,12 +1,14 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {LongAnimationFrameCollector} from '../../collectors/long-animation-frame-collector'
+import {type LoAFObserverWindow, LongAnimationFrameCollector} from '../../collectors/long-animation-frame-collector'
 
 describe('LongAnimationFrameCollector', () => {
   let collector: LongAnimationFrameCollector
   let observerCallback: PerformanceObserverCallback | null = null
+  let observeCalls: PerformanceObserverInit[] = []
 
   beforeEach(() => {
+    observeCalls = []
     vi.stubGlobal(
       'PerformanceObserver',
       class MockPerformanceObserver {
@@ -14,19 +16,20 @@ describe('LongAnimationFrameCollector', () => {
         constructor(callback: PerformanceObserverCallback) {
           observerCallback = callback
         }
-        observe() {
-          /* empty */
+        observe(options: PerformanceObserverInit) {
+          observeCalls.push(options)
         }
         disconnect() {
           /* empty */
         }
       },
     )
-    collector = new LongAnimationFrameCollector()
+    collector = new LongAnimationFrameCollector(undefined, {observerWindow: window, previewWindow: window})
   })
 
   afterEach(() => {
     collector.stop()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
     observerCallback = null
   })
@@ -70,21 +73,234 @@ describe('LongAnimationFrameCollector', () => {
     })
   })
 
-  it('ignores buffered frames from before the collector started', () => {
-    const staleStartTime = performance.now() - 1
-    collector.start()
+  it('ignores buffered frames from before collector construction and captures mount-time frames on first start', () => {
+    let now = 1_000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+
+    const scopedCollector = new LongAnimationFrameCollector(undefined, {observerWindow: window, previewWindow: window})
+
+    // Simulate panel visibility arriving asynchronously after mount-time LoAF
+    now = 1_200
+    scopedCollector.start()
+
+    expect(observeCalls).toEqual([{type: 'long-animation-frame', buffered: true}])
 
     observerCallback?.(
       {
         getEntries: () => [
-          {startTime: staleStartTime, duration: 100, blockingDuration: 50},
-          {startTime: performance.now(), duration: 80, blockingDuration: 30},
+          // Finished before collector construction (850 + 100 = 950 <= 1_000): ignored
+          {startTime: 850, duration: 100, blockingDuration: 50},
+          // In-progress mount frame spanning collector construction (995 + 180 = 1_175 > 1_000): captured
+          {startTime: 995, duration: 180, blockingDuration: 130},
+          // Post-construction frame (1_020 + 80 = 1_100 > 1_000): captured
+          {startTime: 1_020, duration: 80, blockingDuration: 30},
         ],
       } as unknown as PerformanceObserverEntryList,
       {} as PerformanceObserver,
     )
 
-    expect(collector.getMetrics()).toMatchObject({loafCount: 1, longestLoafDuration: 80})
+    expect(scopedCollector.getMetrics()).toMatchObject({
+      loafCount: 2,
+      longestLoafDuration: 180,
+      totalLoafBlockingDuration: 160,
+    })
+    scopedCollector.stop()
+  })
+
+  it('disables buffering and advances epoch when restarted after stop', () => {
+    let now = 1_000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+
+    const scopedCollector = new LongAnimationFrameCollector(undefined, {observerWindow: window, previewWindow: window})
+    now = 1_050
+    scopedCollector.start()
+
+    observerCallback?.(
+      {
+        getEntries: () => [{startTime: 1_020, duration: 80, blockingDuration: 30}],
+      } as unknown as PerformanceObserverEntryList,
+      {} as PerformanceObserver,
+    )
+    expect(scopedCollector.getMetrics().loafCount).toBe(1)
+
+    scopedCollector.stop()
+    now = 2_000
+    scopedCollector.start()
+
+    expect(observeCalls).toEqual([
+      {type: 'long-animation-frame', buffered: true},
+      {type: 'long-animation-frame', buffered: false},
+    ])
+
+    // Replayed entries from before reopen are ignored; new entries are counted
+    observerCallback?.(
+      {
+        getEntries: () => [
+          {startTime: 1_020, duration: 80, blockingDuration: 30},
+          {startTime: 2_010, duration: 70, blockingDuration: 20},
+        ],
+      } as unknown as PerformanceObserverEntryList,
+      {} as PerformanceObserver,
+    )
+
+    expect(scopedCollector.getMetrics()).toMatchObject({loafCount: 2, longestLoafDuration: 80})
+    scopedCollector.stop()
+  })
+
+  describe('iframe observation', () => {
+    it('observes same-origin top window, filters manager scripts, and anchors epoch on top performance clock', () => {
+      let topNow = 5_000
+      const topObserverCallbacks: PerformanceObserverCallback[] = []
+      const topObserveCalls: PerformanceObserverInit[] = []
+
+      class TopPerformanceObserver {
+        static supportedEntryTypes = ['long-animation-frame']
+        constructor(callback: PerformanceObserverCallback) {
+          topObserverCallbacks.push(callback)
+        }
+        observe(options: PerformanceObserverInit) {
+          topObserveCalls.push(options)
+        }
+        disconnect() {
+          /* empty */
+        }
+      }
+
+      const fakeTopWindow = {
+        PerformanceObserver: TopPerformanceObserver as unknown as typeof PerformanceObserver,
+        performance: {now: () => topNow},
+      } satisfies LoAFObserverWindow
+      const previewWindow = {} as Window
+      const managerWindow = {} as Window
+
+      const iframeCollector = new LongAnimationFrameCollector(undefined, {
+        observerWindow: fakeTopWindow,
+        previewWindow,
+      })
+      expect(iframeCollector.getMetrics().loafSupported).toBe(true)
+
+      topNow = 5_100
+      iframeCollector.start()
+
+      // Observed on top window, not preview window
+      expect(observeCalls).toEqual([])
+      expect(topObserveCalls).toEqual([{type: 'long-animation-frame', buffered: true}])
+
+      topObserverCallbacks[0]?.(
+        {
+          getEntries: () => [
+            // Stale entry finished before collector construction on top clock (4_800 + 120 = 4_920 <= 5_000)
+            {
+              startTime: 4_800,
+              duration: 120,
+              blockingDuration: 70,
+              scripts: [{window: previewWindow, sourceURL: '/stale.js', duration: 90}],
+            },
+            // Manager-only LoAF: should be skipped completely
+            {
+              startTime: 5_010,
+              duration: 200,
+              blockingDuration: 150,
+              scripts: [
+                {
+                  window: managerWindow,
+                  sourceURL: '/sb-manager/runtime.js',
+                  sourceFunctionName: 'updatePanel',
+                  duration: 140,
+                  forcedStyleAndLayoutDuration: 25,
+                },
+              ],
+            },
+            // Mixed frame: preview + manager scripts -> keep frame, attribute only preview scripts
+            {
+              startTime: 5_050,
+              duration: 110,
+              blockingDuration: 60,
+              renderStart: 5_090,
+              styleAndLayoutStart: 5_100,
+              scripts: [
+                {
+                  window: managerWindow,
+                  sourceURL: '/sb-manager/runtime.js',
+                  sourceFunctionName: 'managerWork',
+                  sourceCharPosition: 1,
+                  invokerType: 'user-callback',
+                  invoker: 'setTimeout',
+                  executionStart: 5_051,
+                  duration: 70,
+                  forcedStyleAndLayoutDuration: 30,
+                },
+                {
+                  window: previewWindow,
+                  sourceURL: '/story.js',
+                  sourceFunctionName: 'renderStory',
+                  sourceCharPosition: 42,
+                  invokerType: 'user-callback',
+                  invoker: 'requestAnimationFrame',
+                  executionStart: 5_055,
+                  duration: 35,
+                  forcedStyleAndLayoutDuration: 10,
+                },
+              ],
+            },
+            // Pure rendering LoAF with no scripts -> keep frame
+            {
+              startTime: 5_120,
+              duration: 75,
+              blockingDuration: 25,
+              renderStart: 5_125,
+              styleAndLayoutStart: 5_130,
+              scripts: [],
+            },
+          ],
+        } as unknown as PerformanceObserverEntryList,
+        {} as PerformanceObserver,
+      )
+
+      const metrics = iframeCollector.getMetrics()
+      expect(metrics).toMatchObject({
+        loafCount: 2,
+        totalLoafBlockingDuration: 85,
+        longestLoafDuration: 110,
+        loafsWithScripts: 1,
+        loafsWithForcedStyleAndLayout: 1,
+        worstLoaf: {
+          duration: 110,
+          scriptCount: 1,
+          forcedStyleAndLayoutDuration: 10,
+          topScript: {
+            sourceURL: '/story.js',
+            sourceFunctionName: 'renderStory',
+            duration: 35,
+            forcedStyleAndLayoutDuration: 10,
+          },
+        },
+        lastLoaf: {
+          duration: 75,
+          scriptCount: 0,
+          forcedStyleAndLayoutDuration: 0,
+          topScript: null,
+        },
+      })
+
+      iframeCollector.stop()
+    })
+
+    it('marks loafSupported false and no-ops start in cross-origin iframes', () => {
+      const crossOriginCollector = new LongAnimationFrameCollector(undefined, {
+        observerWindow: null,
+        previewWindow: window,
+      })
+
+      expect(crossOriginCollector.getMetrics().loafSupported).toBe(false)
+      expect(() => {
+        crossOriginCollector.start()
+        crossOriginCollector.reset()
+        crossOriginCollector.stop()
+      }).not.toThrow()
+      expect(observeCalls).toEqual([])
+      expect(crossOriginCollector.getMetrics().loafCount).toBe(0)
+    })
   })
 
   it('captures forced style and layout attribution', () => {

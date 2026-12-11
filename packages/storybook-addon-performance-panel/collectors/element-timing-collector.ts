@@ -95,11 +95,13 @@ export class ElementTimingCollector implements MetricCollector<ElementTimingMetr
   #largestRenderTime = 0
   /** Entries with renderTime/loadTime before this threshold are ignored (stale from before reset). */
   #epochMs = 0
+  #hasStarted = false
   #overheadTelemetry: OverheadTelemetry | undefined
 
   constructor(overheadTelemetry?: OverheadTelemetry) {
     this.#overheadTelemetry = overheadTelemetry
     this.#supported = this.#checkSupport()
+    this.#epochMs = typeof performance !== 'undefined' ? performance.now() : 0
   }
 
   #checkSupport(): boolean {
@@ -111,9 +113,13 @@ export class ElementTimingCollector implements MetricCollector<ElementTimingMetr
   }
 
   start(): void {
-    if (!this.#supported) return
+    if (!this.#supported || this.#observer) return
 
-    this.#epochMs = performance.now()
+    const isFirstStart = !this.#hasStarted
+    this.#hasStarted = true
+    if (!isFirstStart) {
+      this.#epochMs = typeof performance !== 'undefined' ? performance.now() : 0
+    }
 
     try {
       this.#observer = new PerformanceObserver(list => {
@@ -129,8 +135,9 @@ export class ElementTimingCollector implements MetricCollector<ElementTimingMetr
         }
       })
 
-      this.#observer.observe({type: 'element', buffered: true})
+      this.#observer.observe({type: 'element', buffered: isFirstStart})
     } catch {
+      this.#observer = null
       this.#supported = false
     }
   }
@@ -181,7 +188,7 @@ export class ElementTimingCollector implements MetricCollector<ElementTimingMetr
     this.#elements = []
     this.#elementCount = 0
     this.#largestRenderTime = 0
-    this.#epochMs = performance.now()
+    this.#epochMs = typeof performance !== 'undefined' ? performance.now() : 0
   }
 
   getMetrics(): ElementTimingMetrics {

@@ -16,6 +16,7 @@ describe('ElementTimingCollector', () => {
 
   afterEach(() => {
     collector.stop()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 
@@ -204,6 +205,153 @@ describe('ElementTimingCollector', () => {
     expect(metrics.elementCount).toBe(ATTRIBUTION_ENTRY_LIMIT + 5)
     expect(metrics.elements).toHaveLength(ATTRIBUTION_ENTRY_LIMIT)
     expect(metrics.elements[0]?.identifier).toBe('element-5')
+    scopedCollector.stop()
+  })
+
+  it('captures mount-time buffered entries after construction while ignoring earlier entries', () => {
+    const observerCallbacks: PerformanceObserverCallback[] = []
+    const observeCalls: PerformanceObserverInit[] = []
+    vi.stubGlobal(
+      'PerformanceObserver',
+      class MockPerformanceObserver {
+        static supportedEntryTypes = ['element']
+        constructor(callback: PerformanceObserverCallback) {
+          observerCallbacks.push(callback)
+        }
+        observe(options: PerformanceObserverInit) {
+          observeCalls.push(options)
+        }
+        disconnect() {
+          /* empty */
+        }
+      },
+    )
+
+    let now = 1_000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const scopedCollector = new ElementTimingCollector()
+
+    now = 1_100
+    scopedCollector.start()
+
+    expect(observeCalls).toEqual([{type: 'element', buffered: true}])
+
+    observerCallbacks[0]?.(
+      {
+        getEntries: () => [
+          {
+            renderTime: 999,
+            loadTime: 0,
+            identifier: 'stale-hero',
+            element: null,
+            naturalWidth: 0,
+            naturalHeight: 0,
+            url: '',
+          },
+          {
+            renderTime: 1_030,
+            loadTime: 0,
+            identifier: 'mount-hero',
+            element: null,
+            naturalWidth: 0,
+            naturalHeight: 0,
+            url: '',
+          },
+        ],
+      } as unknown as PerformanceObserverEntryList,
+      {} as PerformanceObserver,
+    )
+
+    expect(scopedCollector.getMetrics()).toMatchObject({
+      elementCount: 1,
+      largestRenderTime: 30,
+      elements: [{identifier: 'mount-hero', renderTime: 30, rawRenderTime: 1_030}],
+    })
+    scopedCollector.stop()
+  })
+
+  it('disables buffering and advances epoch when restarted after stop', () => {
+    const observerCallbacks: PerformanceObserverCallback[] = []
+    const observeCalls: PerformanceObserverInit[] = []
+    vi.stubGlobal(
+      'PerformanceObserver',
+      class MockPerformanceObserver {
+        static supportedEntryTypes = ['element']
+        constructor(callback: PerformanceObserverCallback) {
+          observerCallbacks.push(callback)
+        }
+        observe(options: PerformanceObserverInit) {
+          observeCalls.push(options)
+        }
+        disconnect() {
+          /* empty */
+        }
+      },
+    )
+
+    let now = 1_000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const scopedCollector = new ElementTimingCollector()
+
+    now = 1_050
+    scopedCollector.start()
+    observerCallbacks[0]?.(
+      {
+        getEntries: () => [
+          {
+            renderTime: 1_020,
+            loadTime: 0,
+            identifier: 'mount-hero',
+            element: null,
+            naturalWidth: 0,
+            naturalHeight: 0,
+            url: '',
+          },
+        ],
+      } as unknown as PerformanceObserverEntryList,
+      {} as PerformanceObserver,
+    )
+    expect(scopedCollector.getMetrics().elementCount).toBe(1)
+
+    scopedCollector.stop()
+    now = 2_000
+    scopedCollector.start()
+
+    expect(observeCalls).toEqual([
+      {type: 'element', buffered: true},
+      {type: 'element', buffered: false},
+    ])
+
+    observerCallbacks[1]?.(
+      {
+        getEntries: () => [
+          {
+            renderTime: 1_020,
+            loadTime: 0,
+            identifier: 'mount-hero',
+            element: null,
+            naturalWidth: 0,
+            naturalHeight: 0,
+            url: '',
+          },
+          {
+            renderTime: 2_040,
+            loadTime: 0,
+            identifier: 'late-hero',
+            element: null,
+            naturalWidth: 0,
+            naturalHeight: 0,
+            url: '',
+          },
+        ],
+      } as unknown as PerformanceObserverEntryList,
+      {} as PerformanceObserver,
+    )
+
+    expect(scopedCollector.getMetrics()).toMatchObject({
+      elementCount: 2,
+      largestRenderTime: 40,
+    })
     scopedCollector.stop()
   })
 })

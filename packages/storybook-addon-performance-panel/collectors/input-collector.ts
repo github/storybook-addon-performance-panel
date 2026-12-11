@@ -150,6 +150,7 @@ export class InputCollector implements MetricCollector<InputMetrics> {
   #eventTimingSupported = false
   /** Entries before this timestamp belong to an earlier story or reset. */
   #epochMs = 0
+  #hasStarted = false
   #pendingPointerEventTime: number | null = null
   #pointerRafId: number | null = null
   #paintRafId: number | null = null
@@ -162,6 +163,7 @@ export class InputCollector implements MetricCollector<InputMetrics> {
     this.#boundHandlePointerMove = this.#handlePointerMove.bind(this)
     // Check if Event Timing API is supported
     this.#eventTimingSupported = this.#checkEventTimingSupport()
+    this.#epochMs = typeof performance !== 'undefined' ? performance.now() : 0
   }
 
   #checkEventTimingSupport(): boolean {
@@ -175,7 +177,11 @@ export class InputCollector implements MetricCollector<InputMetrics> {
   }
 
   start(): void {
-    this.#epochMs = performance.now()
+    const isFirstStart = !this.#hasStarted
+    this.#hasStarted = true
+    if (!isFirstStart) {
+      this.#epochMs = typeof performance !== 'undefined' ? performance.now() : 0
+    }
     this.#nativeInteractionCountBaseline = this.#readNativeInteractionCount()
 
     // Always track pointermove for continuous input latency (hover responsiveness)
@@ -183,11 +189,11 @@ export class InputCollector implements MetricCollector<InputMetrics> {
 
     // Use Event Timing API for accurate INP measurement
     if (this.#eventTimingSupported) {
-      this.#startEventTimingObserver()
+      this.#startEventTimingObserver(isFirstStart)
     }
   }
 
-  #startEventTimingObserver(): void {
+  #startEventTimingObserver(buffered: boolean): void {
     try {
       this.#eventTimingObserver = new PerformanceObserver(list => {
         const processEntries = () => {
@@ -206,7 +212,7 @@ export class InputCollector implements MetricCollector<InputMetrics> {
       // to capture interactions that affect perceived responsiveness
       this.#eventTimingObserver.observe({
         type: 'event',
-        buffered: true,
+        buffered,
         // @ts-expect-error durationThreshold is valid but not in all TS libs
         durationThreshold: 16,
       })
@@ -229,7 +235,7 @@ export class InputCollector implements MetricCollector<InputMetrics> {
           processEntries()
         }
       })
-      this.#firstInputObserver.observe({type: 'first-input', buffered: true})
+      this.#firstInputObserver.observe({type: 'first-input', buffered})
     } catch {
       // Event Timing API not supported or failed
       this.#eventTimingSupported = false
@@ -368,7 +374,7 @@ export class InputCollector implements MetricCollector<InputMetrics> {
     this.#slowestInteraction = null
     this.#lastInteraction = null
     this.#interactionsByType = {}
-    this.#epochMs = performance.now()
+    this.#epochMs = typeof performance !== 'undefined' ? performance.now() : 0
   }
 
   getMetrics(): InputMetrics {

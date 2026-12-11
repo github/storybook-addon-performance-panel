@@ -43,6 +43,7 @@ describe('PaintCollector', () => {
   let container: HTMLElement
   let paintObserverCallback: PerformanceObserverCallback | null = null
   let resourceObserverCallback: PerformanceObserverCallback | null = null
+  let observeCalls: PerformanceObserverInit[] = []
   let mockDisconnect = vi.fn()
   let telemetry: OverheadTelemetry
 
@@ -50,22 +51,23 @@ describe('PaintCollector', () => {
     mockDisconnect = vi.fn()
     paintObserverCallback = null
     resourceObserverCallback = null
+    observeCalls = []
 
     let observerIndex = 0
     vi.stubGlobal(
       'PerformanceObserver',
       class MockPerformanceObserver {
         constructor(callback: PerformanceObserverCallback) {
-          // First observer is paint, second is resource
-          if (observerIndex === 0) {
+          // First observer per start() is paint, second is resource
+          if (observerIndex % 2 === 0) {
             paintObserverCallback = callback
           } else {
             resourceObserverCallback = callback
           }
           observerIndex++
         }
-        observe() {
-          /* empty */
+        observe(options: PerformanceObserverInit) {
+          observeCalls.push(options)
         }
         disconnect() {
           mockDisconnect()
@@ -83,6 +85,7 @@ describe('PaintCollector', () => {
   afterEach(() => {
     collector.stop()
     container.remove()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 
@@ -254,9 +257,21 @@ describe('PaintCollector', () => {
       expect(metrics.scriptResourceLoadTime).toBe(0)
     })
 
-    it('includes buffered paint milestones but ignores stale resource entries', () => {
-      const staleStartTime = performance.now() - 1
-      collector.start()
+    it('includes buffered paint milestones and mount-time resources while ignoring pre-construction resources', () => {
+      let now = 1_000
+      vi.spyOn(performance, 'now').mockImplementation(() => now)
+
+      const staleStartTime = now - 1
+      const scopedCollector = new PaintCollector(telemetry)
+
+      const mountResourceStartTime = 1_020
+      now = 1_100
+      scopedCollector.start()
+
+      expect(observeCalls).toEqual([
+        {type: 'paint', buffered: true},
+        {type: 'resource', buffered: true},
+      ])
 
       paintObserverCallback?.(
         {
@@ -269,21 +284,101 @@ describe('PaintCollector', () => {
           getEntries: () => [
             {
               entryType: 'resource',
+              name: '/assets/stale.js',
               initiatorType: 'script',
               startTime: staleStartTime,
               fetchStart: 100,
               responseEnd: 150,
+            },
+            {
+              entryType: 'resource',
+              name: '/assets/mount.js',
+              initiatorType: 'script',
+              startTime: mountResourceStartTime,
+              fetchStart: 200,
+              responseEnd: 240,
             },
           ],
         } as unknown as PerformanceObserverEntryList,
         {} as PerformanceObserver,
       )
 
-      expect(collector.getMetrics()).toMatchObject({
+      expect(scopedCollector.getMetrics()).toMatchObject({
         initialPaintMilestones: 1,
-        scriptResourceLoadTime: 0,
-        scriptResourceCount: 0,
+        scriptResourceLoadTime: 40,
+        scriptResourceCount: 1,
       })
+      scopedCollector.stop()
+    })
+
+    it('disables buffering and advances epoch when restarted after stop', () => {
+      let now = 1_000
+      vi.spyOn(performance, 'now').mockImplementation(() => now)
+
+      const scopedCollector = new PaintCollector(telemetry)
+      now = 1_050
+      scopedCollector.start()
+
+      resourceObserverCallback?.(
+        {
+          getEntries: () => [
+            {
+              entryType: 'resource',
+              name: '/assets/mount.js',
+              initiatorType: 'script',
+              startTime: 1_020,
+              fetchStart: 200,
+              responseEnd: 240,
+            },
+          ],
+        } as unknown as PerformanceObserverEntryList,
+        {} as PerformanceObserver,
+      )
+      expect(scopedCollector.getMetrics()).toMatchObject({
+        scriptResourceLoadTime: 40,
+        scriptResourceCount: 1,
+      })
+
+      scopedCollector.stop()
+      now = 2_000
+      scopedCollector.start()
+
+      expect(observeCalls).toEqual([
+        {type: 'paint', buffered: true},
+        {type: 'resource', buffered: true},
+        {type: 'paint', buffered: false},
+        {type: 'resource', buffered: false},
+      ])
+
+      resourceObserverCallback?.(
+        {
+          getEntries: () => [
+            {
+              entryType: 'resource',
+              name: '/assets/mount.js',
+              initiatorType: 'script',
+              startTime: 1_020,
+              fetchStart: 200,
+              responseEnd: 240,
+            },
+            {
+              entryType: 'resource',
+              name: '/assets/lazy.js',
+              initiatorType: 'script',
+              startTime: 2_010,
+              fetchStart: 300,
+              responseEnd: 330,
+            },
+          ],
+        } as unknown as PerformanceObserverEntryList,
+        {} as PerformanceObserver,
+      )
+
+      expect(scopedCollector.getMetrics()).toMatchObject({
+        scriptResourceLoadTime: 70,
+        scriptResourceCount: 2,
+      })
+      scopedCollector.stop()
     })
   })
 

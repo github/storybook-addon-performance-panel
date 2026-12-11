@@ -9,16 +9,18 @@ const movedRect = {x: 5, y: 2, width: 3, height: 4} as DOMRectReadOnly
 describe('LayoutShiftCollector', () => {
   let collector: LayoutShiftCollector
   let observerCallback: PerformanceObserverCallback | null = null
+  let observeCalls: PerformanceObserverInit[] = []
 
   beforeEach(() => {
+    observeCalls = []
     vi.stubGlobal(
       'PerformanceObserver',
       class MockPerformanceObserver {
         constructor(callback: PerformanceObserverCallback) {
           observerCallback = callback
         }
-        observe() {
-          /* empty */
+        observe(options: PerformanceObserverInit) {
+          observeCalls.push(options)
         }
         disconnect() {
           /* empty */
@@ -35,21 +37,70 @@ describe('LayoutShiftCollector', () => {
     observerCallback = null
   })
 
-  it('ignores buffered shifts from before the collector started', () => {
-    const staleStartTime = performance.now() - 1
-    collector.start()
+  it('ignores buffered shifts from before construction and captures mount-time shifts on first start', () => {
+    let now = 1_000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+
+    const staleStartTime = now - 1
+    const scopedCollector = new LayoutShiftCollector()
+
+    const mountShiftStartTime = 1_020
+    now = 1_100
+    scopedCollector.start()
+
+    expect(observeCalls).toEqual([{type: 'layout-shift', buffered: true}])
 
     observerCallback?.(
       {
         getEntries: () => [
           {startTime: staleStartTime, value: 0.2, hadRecentInput: false},
-          {startTime: performance.now(), value: 0.05, hadRecentInput: false},
+          {startTime: mountShiftStartTime, value: 0.05, hadRecentInput: false},
         ],
       } as unknown as PerformanceObserverEntryList,
       {} as PerformanceObserver,
     )
 
-    expect(collector.getMetrics()).toMatchObject({layoutShiftCount: 1, layoutShiftScore: 0.05})
+    expect(scopedCollector.getMetrics()).toMatchObject({layoutShiftCount: 1, layoutShiftScore: 0.05})
+    scopedCollector.stop()
+  })
+
+  it('disables buffering and advances epoch when restarted after stop', () => {
+    let now = 1_000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+
+    const scopedCollector = new LayoutShiftCollector()
+    now = 1_050
+    scopedCollector.start()
+
+    observerCallback?.(
+      {
+        getEntries: () => [{startTime: 1_020, value: 0.05, hadRecentInput: false}],
+      } as unknown as PerformanceObserverEntryList,
+      {} as PerformanceObserver,
+    )
+    expect(scopedCollector.getMetrics()).toMatchObject({layoutShiftCount: 1, layoutShiftScore: 0.05})
+
+    scopedCollector.stop()
+    now = 2_000
+    scopedCollector.start()
+
+    expect(observeCalls).toEqual([
+      {type: 'layout-shift', buffered: true},
+      {type: 'layout-shift', buffered: false},
+    ])
+
+    observerCallback?.(
+      {
+        getEntries: () => [
+          {startTime: 1_020, value: 0.05, hadRecentInput: false},
+          {startTime: 2_010, value: 0.08, hadRecentInput: false},
+        ],
+      } as unknown as PerformanceObserverEntryList,
+      {} as PerformanceObserver,
+    )
+
+    expect(scopedCollector.getMetrics()).toMatchObject({layoutShiftCount: 2, layoutShiftScore: 0.13})
+    scopedCollector.stop()
   })
 
   it('moves the epoch forward when metrics are reset', () => {
@@ -72,7 +123,8 @@ describe('LayoutShiftCollector', () => {
 
   it('captures bounded source selectors and geometry', () => {
     vi.spyOn(performance, 'now').mockReturnValue(1_000)
-    collector.start()
+    const scopedCollector = new LayoutShiftCollector()
+    scopedCollector.start()
     const element = document.createElement('div')
     element.id = 'shifted-card'
 
@@ -90,7 +142,7 @@ describe('LayoutShiftCollector', () => {
       {} as PerformanceObserver,
     )
 
-    expect(collector.getMetrics().layoutShiftAttribution).toEqual([
+    expect(scopedCollector.getMetrics().layoutShiftAttribution).toEqual([
       {
         startTime: 0,
         score: 0.05,
@@ -103,11 +155,13 @@ describe('LayoutShiftCollector', () => {
         ],
       },
     ])
+    scopedCollector.stop()
   })
 
   it('limits the number of sources retained for one shift', () => {
     vi.spyOn(performance, 'now').mockReturnValue(1_000)
-    collector.start()
+    const scopedCollector = new LayoutShiftCollector()
+    scopedCollector.start()
     const sources = Array.from({length: ATTRIBUTION_SOURCE_LIMIT + 2}, (_, index) => {
       const element = document.createElement('div')
       element.id = `source-${String(index)}`
@@ -121,6 +175,7 @@ describe('LayoutShiftCollector', () => {
       {} as PerformanceObserver,
     )
 
-    expect(collector.getMetrics().layoutShiftAttribution[0]?.sources).toHaveLength(ATTRIBUTION_SOURCE_LIMIT)
+    expect(scopedCollector.getMetrics().layoutShiftAttribution[0]?.sources).toHaveLength(ATTRIBUTION_SOURCE_LIMIT)
+    scopedCollector.stop()
   })
 })

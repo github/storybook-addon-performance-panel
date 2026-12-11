@@ -81,9 +81,11 @@ export class PaintCollector implements MetricCollector<PaintMetrics> {
   #overheadTelemetry: OverheadTelemetry | undefined
   /** Entries before this timestamp belong to an earlier story or reset. */
   #epochMs = 0
+  #hasStarted = false
 
   constructor(overheadTelemetry?: OverheadTelemetry) {
     this.#overheadTelemetry = overheadTelemetry
+    this.#epochMs = typeof performance !== 'undefined' ? performance.now() : 0
   }
 
   setContainer(container: HTMLElement | null): void {
@@ -100,7 +102,11 @@ export class PaintCollector implements MetricCollector<PaintMetrics> {
   start(): void {
     if (this.#running) return
     this.#running = true
-    this.#epochMs = performance.now()
+    const isFirstStart = !this.#hasStarted
+    this.#hasStarted = true
+    if (!isFirstStart) {
+      this.#epochMs = typeof performance !== 'undefined' ? performance.now() : 0
+    }
 
     // Paint observer
     try {
@@ -120,7 +126,7 @@ export class PaintCollector implements MetricCollector<PaintMetrics> {
           processEntries()
         }
       })
-      this.#paintObserver.observe({type: 'paint', buffered: true})
+      this.#paintObserver.observe({type: 'paint', buffered: isFirstStart})
     } catch {
       /* Not supported */
     }
@@ -159,7 +165,7 @@ export class PaintCollector implements MetricCollector<PaintMetrics> {
           processEntries()
         }
       })
-      this.#resourceObserver.observe({type: 'resource', buffered: true})
+      this.#resourceObserver.observe({type: 'resource', buffered: isFirstStart})
     } catch {
       /* Not supported */
     }
@@ -188,7 +194,7 @@ export class PaintCollector implements MetricCollector<PaintMetrics> {
     this.#pendingChecks.clear()
     this.#clearPendingScanElements()
     this.#hasRemovals = false
-    this.#epochMs = performance.now()
+    this.#epochMs = typeof performance !== 'undefined' ? performance.now() : 0
     this.#cancelPendingScan()
     // Schedule a fresh full scan if tracking is active
     if (this.#layerObserver) {
