@@ -49,7 +49,7 @@ export interface DecoratorState {
  *
  * Benefits:
  * - Single point of control for starting/stopping all collectors
- * - Reduces boilerplate in PerformanceProvider
+ * - Centralizes collector lifecycle orchestration for PerformanceMonitorCore
  * - Makes testing easier by providing a single mock point
  *
  * @example

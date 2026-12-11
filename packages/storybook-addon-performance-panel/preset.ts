@@ -57,6 +57,9 @@ export interface ServerResponseLike {
   writableEnded?: boolean
   setHeader(name: string, value: string): void
   end(chunk?: string): void
+  on?: (event: string, listener: () => void) => void
+  off?: (event: string, listener: () => void) => void
+  removeListener?: (event: string, listener: () => void) => void
 }
 
 export type ServerRouteHandler<
@@ -108,8 +111,14 @@ function isPerformanceReport(value: unknown): value is PerformanceReport {
 function isMatchingReportResponse(
   payload: unknown,
   requestId: string,
-): payload is {requestId: string; report?: unknown; reason?: unknown; storyId?: unknown} {
-  return typeof payload === 'object' && payload !== null && 'requestId' in payload && payload.requestId === requestId
+): payload is {requestId: string; report?: unknown; reason?: string; storyId?: string} {
+  if (typeof payload !== 'object' || payload === null || !('requestId' in payload) || payload.requestId !== requestId) {
+    return false
+  }
+  const candidate = payload as Record<string, unknown>
+  if (candidate.reason !== undefined && typeof candidate.reason !== 'string') return false
+  if (candidate.storyId !== undefined && typeof candidate.storyId !== 'string') return false
+  return true
 }
 
 /**
@@ -156,7 +165,8 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
 
     const requestId = randomUUID()
     let settled = false
-    let nullGraceTimerId: ReturnType<typeof setTimeout> | null = null
+    let failureGraceTimerId: ReturnType<typeof setTimeout> | null = null
+    let pendingFailure: {statusCode: number; body: Record<string, unknown>} | null = null
 
     const unsubscribeChannel = () => {
       if (channel.off) {
@@ -166,22 +176,22 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
       }
     }
 
-    const unsubscribeRequest = () => {
-      if (req.off) {
-        req.off('close', handleClose)
+    const unsubscribeResponse = () => {
+      if (res.off) {
+        res.off('close', handleClose)
       } else {
-        req.removeListener?.('close', handleClose)
+        res.removeListener?.('close', handleClose)
       }
     }
 
     const cleanup = () => {
       clearTimeout(timeoutId)
-      if (nullGraceTimerId !== null) {
-        clearTimeout(nullGraceTimerId)
-        nullGraceTimerId = null
+      if (failureGraceTimerId !== null) {
+        clearTimeout(failureGraceTimerId)
+        failureGraceTimerId = null
       }
       unsubscribeChannel()
-      unsubscribeRequest()
+      unsubscribeResponse()
     }
 
     const finish = (statusCode: number, body: unknown) => {
@@ -193,11 +203,22 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
       res.end(JSON.stringify(body))
     }
 
+    const scheduleFailureGrace = (delayMs: number) => {
+      if (failureGraceTimerId !== null) return
+      const graceDelay = Math.min(delayMs, Math.max(10, timeoutMs + collectMs - 10))
+      failureGraceTimerId = setTimeout(() => {
+        failureGraceTimerId = null
+        if (pendingFailure) {
+          finish(pendingFailure.statusCode, pendingFailure.body)
+        }
+      }, graceDelay)
+    }
+
     const handleResponse = (payload?: unknown) => {
       if (!isMatchingReportResponse(payload, requestId)) return
-      if (storyId && typeof payload.storyId === 'string' && payload.storyId !== storyId) return
 
       if (payload.report !== null && payload.report !== undefined) {
+        if (storyId && payload.storyId !== undefined && payload.storyId !== storyId) return
         const body =
           detail === 'summary' && isPerformanceReport(payload.report)
             ? summarizePerformanceReport(payload.report)
@@ -207,26 +228,43 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
       }
 
       if (payload.reason === 'story-changed') {
-        finish(409, {error: 'Story changed while collecting performance report', reason: 'story-changed'})
+        if (storyId && payload.storyId && payload.storyId !== storyId) return
+        if (storyId && payload.storyId === storyId) {
+          finish(409, {error: 'Story changed while collecting performance report', reason: 'story-changed'})
+          return
+        }
+        pendingFailure = {
+          statusCode: 409,
+          body: {error: 'Story changed while collecting performance report', reason: 'story-changed'},
+        }
+        scheduleFailureGrace(collectMs + NULL_GRACE_MS)
         return
       }
 
-      if (nullGraceTimerId === null) {
-        const graceDelay = Math.min(collectMs + NULL_GRACE_MS, Math.max(10, timeoutMs + collectMs - 10))
-        nullGraceTimerId = setTimeout(() => {
-          finish(404, {error: 'No active story is currently monitored in preview'})
-        }, graceDelay)
+      if (payload.reason === 'story-mismatch') {
+        pendingFailure ??= {
+          statusCode: 404,
+          body: {error: `Story "${storyId ?? ''}" is not currently active in preview`, reason: 'story-mismatch'},
+        }
+        scheduleFailureGrace(collectMs + NULL_GRACE_MS)
+        return
       }
+
+      pendingFailure ??= {
+        statusCode: 404,
+        body: {error: 'No active story is currently monitored in preview'},
+      }
+      scheduleFailureGrace(collectMs + NULL_GRACE_MS)
     }
 
     const handleClose = () => {
-      if (settled) return
+      if (settled || res.writableEnded) return
       settled = true
       cleanup()
     }
 
     channel.on(PERF_EVENTS.REPORT_RESPONSE, handleResponse)
-    req.on?.('close', handleClose)
+    res.on?.('close', handleClose)
 
     const timeoutId = setTimeout(() => {
       finish(503, {

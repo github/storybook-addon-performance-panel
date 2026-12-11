@@ -1,10 +1,9 @@
 /**
  * @fileoverview Framework-Agnostic Performance Monitoring Core
  *
- * Extracts the lifecycle management logic from the React-specific
- * PerformanceProvider into a reusable core class. This enables
- * performance monitoring for any Storybook framework (React, Web
- * Components, HTML, Vue, etc.) without a React dependency.
+ * Framework-agnostic lifecycle management core for performance monitoring
+ * across any Storybook framework (React, Web Components, HTML, Vue, etc.)
+ * without a React dependency.
  *
  * The core class manages:
  * - CollectorManager creation and lifecycle (start/stop/reset)
@@ -89,7 +88,7 @@ interface SharedPreviewState {
   activeCore: PerformanceMonitorCore | null
   headlessCollection: boolean
   reportChannel: PreviewChannel | null
-  reportListener: ((payload?: ReportRequestPayload) => void) | null
+  reportChannelCleanup: (() => void) | null
 }
 
 function getSharedState(): SharedPreviewState {
@@ -100,7 +99,7 @@ function getSharedState(): SharedPreviewState {
       activeCore: null,
       headlessCollection: false,
       reportChannel: null,
-      reportListener: null,
+      reportChannelCleanup: null,
     }
     holder[SHARED_STATE_SYMBOL] = state
   }
@@ -246,10 +245,12 @@ export class PerformanceMonitorCore {
   /** Evaluate the current story's performance report. */
   getReport(windowMs = 0, budgetsOverride?: PerformanceBudgets): PerformanceReport {
     const snapshot = this.getSnapshot()
+    const budgets =
+      this.budgets && budgetsOverride ? {...this.budgets, ...budgetsOverride} : (budgetsOverride ?? this.budgets)
     return evaluatePerformanceReport(snapshot.storyId, snapshot.metrics, snapshot.profilers, {
       collecting: this.manager.isRunning,
       windowMs,
-      budgets: budgetsOverride ?? this.budgets,
+      budgets,
     })
   }
 
@@ -257,10 +258,19 @@ export class PerformanceMonitorCore {
   handleReportRequest(payload?: ReportRequestPayload): void {
     if (!this.isStarted || !payload?.requestId) return
 
-    if (payload.storyId && payload.storyId !== this.storyId) return
-
     const channel = addons.getChannel()
     const requestId = payload.requestId
+
+    if (payload.storyId && payload.storyId !== this.storyId) {
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId,
+        storyId: this.storyId,
+        report: null,
+        reason: 'story-mismatch',
+      })
+      return
+    }
+
     const rawCollectMs =
       typeof payload.collectMs === 'number' && Number.isFinite(payload.collectMs) ? payload.collectMs : 0
     const collectMs = Math.max(0, Math.min(MAX_REPORT_COLLECT_MS, rawCollectMs))
@@ -380,6 +390,7 @@ export class PerformanceMonitorCore {
         clearTimeout(timerId)
         channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
           requestId,
+          storyId: this.storyId,
           report: null,
           reason: 'story-changed',
         })
@@ -475,17 +486,16 @@ export class PerformanceMonitorCore {
 // ============================================================================
 
 /**
- * Ensure a single `REQUEST_REPORT` listener is attached to the current
- * Storybook preview channel. Delegates to the active core when present,
- * or immediately replies with `report: null` when monitoring is disabled.
+ * Ensure a single set of `REQUEST_REPORT` and non-story/docs navigation
+ * listeners is attached to the current Storybook preview channel. Delegates
+ * report requests to the active core when present, or immediately replies with
+ * `report: null` when monitoring is disabled or no story is active.
  */
 export function ensureReportChannelListener(): void {
   const shared = getSharedState()
   const channel = addons.getChannel()
 
-  if (shared.reportChannel && shared.reportListener) {
-    shared.reportChannel.off(PERF_EVENTS.REQUEST_REPORT, shared.reportListener)
-  }
+  shared.reportChannelCleanup?.()
 
   const handleRequestReport = (payload?: ReportRequestPayload) => {
     if (!payload?.requestId) return
@@ -502,9 +512,34 @@ export function ensureReportChannelListener(): void {
     shared.activeCore.handleReportRequest(payload)
   }
 
+  const handleDocsMode = () => {
+    setActiveCore(null)
+  }
+
+  const handleSetCurrentStory = (payload?: unknown) => {
+    if (
+      payload &&
+      typeof payload === 'object' &&
+      'viewMode' in payload &&
+      payload.viewMode !== undefined &&
+      payload.viewMode !== 'story'
+    ) {
+      setActiveCore(null)
+    }
+  }
+
   channel.on(PERF_EVENTS.REQUEST_REPORT, handleRequestReport)
+  channel.on('docsPrepared', handleDocsMode)
+  channel.on('docsRendered', handleDocsMode)
+  channel.on('setCurrentStory', handleSetCurrentStory)
+
   shared.reportChannel = channel
-  shared.reportListener = handleRequestReport
+  shared.reportChannelCleanup = () => {
+    channel.off(PERF_EVENTS.REQUEST_REPORT, handleRequestReport)
+    channel.off('docsPrepared', handleDocsMode)
+    channel.off('docsRendered', handleDocsMode)
+    channel.off('setCurrentStory', handleSetCurrentStory)
+  }
 }
 
 /** Get the currently active performance monitoring core (if any). */

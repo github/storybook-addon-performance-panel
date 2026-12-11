@@ -145,13 +145,24 @@ function resolveBudgetBounds(
     return {good: override, warning: override}
   }
   if (higherIsBetter) {
+    if (override.warning !== undefined && override.error === undefined) {
+      return {
+        good: override.warning,
+        warning: override.warning < defaultWarning ? Number.NEGATIVE_INFINITY : defaultWarning,
+      }
+    }
     const good =
       override.warning ?? (override.error !== undefined ? Math.max(defaultGood, override.error) : defaultGood)
     const warning = override.error ?? Math.min(defaultWarning, good)
     return {good, warning: Math.min(good, warning)}
   }
-  const warning =
-    override.error ?? (override.warning !== undefined ? Math.max(defaultWarning, override.warning) : defaultWarning)
+  if (override.warning !== undefined && override.error === undefined) {
+    return {
+      good: override.warning,
+      warning: override.warning > defaultWarning ? Number.POSITIVE_INFINITY : defaultWarning,
+    }
+  }
+  const warning = override.error ?? defaultWarning
   const good = override.warning ?? Math.min(defaultGood, warning)
   return {good: Math.min(good, warning), warning}
 }
@@ -321,9 +332,9 @@ export function evaluatePerformanceReport(
   const frameBudget =
     metrics.frameBudget !== null && metrics.frameBudget > 0 ? metrics.frameBudget : THRESHOLDS.FRAME_TIME_TARGET
   const observedFrames = metrics.observedFrameIntervals
-  const hasProfilers = Object.keys(profilers).length > 0
   const hasDomElements = metrics.domElements !== null && metrics.domElements > 0
-  const collecting = options?.collecting ?? (observedFrames > 0 || hasDomElements || hasProfilers)
+  const collecting = options?.collecting ?? (observedFrames > 0 || hasDomElements)
+  const hasInsufficientBrowserData = !collecting || observedFrames === 0
   const windowMs = options?.windowMs ?? 0
   const budgets = options?.budgets
 
@@ -388,7 +399,7 @@ export function evaluatePerformanceReport(
     ? 'failed'
     : hasWarning
       ? 'warning'
-      : !collecting && observedFrames === 0 && !hasProfilers
+      : hasInsufficientBrowserData
         ? 'insufficient-data'
         : 'passed'
 

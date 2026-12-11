@@ -1,7 +1,7 @@
 /**
  * @fileoverview React Profiler Decorator Layer
  *
- * Conditionally loaded by the preset when @storybook/react is available.
+ * Included by the `./react` preview entry for React projects.
  * Wraps stories in a React.Profiler to capture React-specific render metrics
  * (mount count, update duration, memoization efficiency, commit lag, etc.)
  * and reports them to the active PerformanceMonitorCore singleton.
@@ -11,8 +11,8 @@
  * - React (innermost): wraps story in React.Profiler, reports renders to core
  *
  * @module performance-decorator-react
- * @see {@link ./preview-core.ts} - Singleton core access via getActiveCore()
- * @see {@link ./performance-decorator-universal.ts} - The universal decorator
+ * @see {@link ../core/preview-core.ts} - Singleton core access via getActiveCore()
+ * @see {@link ./universal.ts} - The universal decorator
  */
 
 import type {Decorator} from '@storybook/react'
@@ -74,7 +74,7 @@ const ReactProfilerBridge = memo(function ReactProfilerBridge({
 /**
  * Storybook decorator that wraps stories in a React.Profiler.
  *
- * This is automatically loaded by the preset for React projects.
+ * Included by the `./react` preview entry for React projects.
  * It layers on top of the universal decorator to add React-specific metrics.
  */
 export const withReactProfiler: Decorator = (Story, ctx) => {

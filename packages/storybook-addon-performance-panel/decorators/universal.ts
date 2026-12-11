@@ -42,6 +42,9 @@ const ROOT_DISCOVERY_TIMEOUT_MS = 5_000
 /** Maximum settle wait (ms) for `afterEachPerformanceReport`. */
 const MAX_SETTLE_MS = 5_000
 
+/** Fallback timeout (ms) when waiting for animation frames in throttled/hidden tabs. */
+const RAF_SETTLE_FALLBACK_MS = 100
+
 /**
  * Wait for `#storybook-root` to appear in the DOM, then call `onFound`.
  *
@@ -104,6 +107,13 @@ function waitForStorybookRoot(core: PerformanceMonitorCore, onFound: (root: HTML
  * export default preview
  */
 export const withPerformanceMonitor: DecoratorFunction = (storyFn, ctx): Renderer['storyResult'] => {
+  const viewMode: string | undefined = ctx.viewMode
+  if (viewMode && viewMode !== 'story') {
+    ensureReportChannelListener()
+    setActiveCore(null)
+    return storyFn()
+  }
+
   const params = ctx.parameters.performancePanel as PerformancePanelParameters | undefined
   if (params?.disable) {
     setActiveCore(null)
@@ -149,17 +159,39 @@ interface StoryReportingLike {
 }
 
 function waitForAnimationFrames(count: number): Promise<void> {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    return Promise.resolve()
+  }
+
   return new Promise(resolve => {
+    let settled = false
     let remaining = count
+    let rafId: number | null = null
+
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timeoutId)
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId)
+        rafId = null
+      }
+      resolve()
+    }
+
+    const timeoutId = setTimeout(finish, RAF_SETTLE_FALLBACK_MS)
+
     const step = () => {
+      rafId = null
+      if (settled) return
       remaining -= 1
       if (remaining <= 0) {
-        resolve()
+        finish()
       } else {
-        requestAnimationFrame(step)
+        rafId = requestAnimationFrame(step)
       }
     }
-    requestAnimationFrame(step)
+    rafId = requestAnimationFrame(step)
   })
 }
 

@@ -38,37 +38,33 @@ class FakeRequest extends EventEmitter implements ServerRequestLike {
   }
 }
 
-interface FakeResponse extends ServerResponseLike {
-  headers: Record<string, string>
+class FakeResponse extends EventEmitter implements ServerResponseLike {
+  statusCode = 200
+  writableEnded = false
+  headers: Record<string, string> = {}
   body: string | undefined
-  endCalls: number
-  json: () => unknown
+  endCalls = 0
+
+  setHeader(name: string, value: string): void {
+    this.headers[name.toLowerCase()] = value
+  }
+
+  end(chunk?: string): void {
+    this.endCalls += 1
+    this.writableEnded = true
+    this.body = chunk
+  }
+
+  json(): unknown {
+    if (this.body === undefined) {
+      throw new Error('Response has not ended with a body')
+    }
+    return JSON.parse(this.body) as unknown
+  }
 }
 
 function createFakeResponse(): FakeResponse {
-  const headers: Record<string, string> = {}
-  const response: FakeResponse = {
-    statusCode: 200,
-    writableEnded: false,
-    headers,
-    body: undefined,
-    endCalls: 0,
-    setHeader(name: string, value: string) {
-      headers[name.toLowerCase()] = value
-    },
-    end(chunk?: string) {
-      response.endCalls += 1
-      response.writableEnded = true
-      response.body = chunk
-    },
-    json() {
-      if (response.body === undefined) {
-        throw new Error('Response has not ended with a body')
-      }
-      return JSON.parse(response.body) as unknown
-    },
-  }
-  return response
+  return new FakeResponse()
 }
 
 function getLastReportRequest(channel: FakeServerChannel): {
@@ -313,16 +309,89 @@ describe('preset', () => {
       expect(res2.statusCode).toBe(200)
     })
 
-    it('returns 409 immediately when preview reports reason: story-changed', () => {
+    it('defers untargeted story-changed so a second active tab can still win 200, and falls back to 409 after grace window', () => {
       const channel = new FakeServerChannel()
       const handler = createReportMiddleware(() => channel)
-      const req = new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500`)
+
+      // Multi-tab: tab 1 navigates mid-window, tab 2 finishes with a valid report -> 200
+      const winRes = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500`), winRes)
+      const winRequestId = getLastReportRequest(channel).requestId
+
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId: winRequestId,
+        storyId: 'story-a--default',
+        report: null,
+        reason: 'story-changed',
+      })
+      expect(winRes.writableEnded).toBe(false)
+
+      vi.advanceTimersByTime(500)
+      expect(winRes.writableEnded).toBe(false)
+
+      const winningReport = {version: 2, storyId: 'story-b--default', status: 'passed', findings: []}
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId: winRequestId,
+        storyId: 'story-b--default',
+        report: winningReport,
+      })
+
+      expect(winRes.statusCode).toBe(200)
+      expect(winRes.json()).toEqual(winningReport)
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
+
+      // Single-tab: no second tab responds -> 409 after collectMs + 150ms grace window
+      const singleRes = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500`), singleRes)
+      const singleRequestId = getLastReportRequest(channel).requestId
+
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId: singleRequestId,
+        storyId: 'story-a--default',
+        report: null,
+        reason: 'story-changed',
+      })
+      expect(singleRes.writableEnded).toBe(false)
+
+      vi.advanceTimersByTime(649)
+      expect(singleRes.writableEnded).toBe(false)
+      vi.advanceTimersByTime(1)
+
+      expect(singleRes.statusCode).toBe(409)
+      expect(singleRes.headers['cache-control']).toBe('no-store')
+      expect(singleRes.json()).toEqual({
+        error: expect.any(String) as unknown,
+        reason: 'story-changed',
+      })
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
+    })
+
+    it('returns 409 immediately for targeted story-changed matching storyId and ignores non-matching story-changed', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+      const req = new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500&storyId=button--primary`)
       const res = createFakeResponse()
 
       handler(req, res)
-
       const {requestId} = getLastReportRequest(channel)
-      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report: null, reason: 'story-changed'})
+
+      // Unrelated tab changing story must be ignored completely (no 409, no grace timer)
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId,
+        storyId: 'card--default',
+        report: null,
+        reason: 'story-changed',
+      })
+      vi.advanceTimersByTime(700)
+      expect(res.writableEnded).toBe(false)
+
+      // Matching tab changing story fails immediately with 409
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId,
+        storyId: 'button--primary',
+        report: null,
+        reason: 'story-changed',
+      })
 
       expect(res.statusCode).toBe(409)
       expect(res.headers['cache-control']).toBe('no-store')
@@ -330,6 +399,61 @@ describe('preset', () => {
         error: expect.any(String) as unknown,
         reason: 'story-changed',
       })
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
+    })
+
+    it('returns 404 on story-mismatch when no tab matches, and 200 when another tab matches', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+
+      // No tab matches -> 404 with reason: 'story-mismatch' after grace window
+      const notFoundRes = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?storyId=button--primary`), notFoundRes)
+      const notFoundRequestId = getLastReportRequest(channel).requestId
+
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId: notFoundRequestId,
+        storyId: 'card--default',
+        report: null,
+        reason: 'story-mismatch',
+      })
+      expect(notFoundRes.writableEnded).toBe(false)
+
+      vi.advanceTimersByTime(149)
+      expect(notFoundRes.writableEnded).toBe(false)
+      vi.advanceTimersByTime(1)
+
+      expect(notFoundRes.statusCode).toBe(404)
+      expect(notFoundRes.headers['cache-control']).toBe('no-store')
+      expect(notFoundRes.json()).toEqual({
+        error: 'Story "button--primary" is not currently active in preview',
+        reason: 'story-mismatch',
+      })
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
+
+      // Another tab matches within grace window -> 200
+      const matchRes = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?storyId=button--primary`), matchRes)
+      const matchRequestId = getLastReportRequest(channel).requestId
+
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId: matchRequestId,
+        storyId: 'card--default',
+        report: null,
+        reason: 'story-mismatch',
+      })
+      expect(matchRes.writableEnded).toBe(false)
+
+      vi.advanceTimersByTime(50)
+      const report = {version: 2, storyId: 'button--primary', status: 'passed', findings: []}
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId: matchRequestId,
+        storyId: 'button--primary',
+        report,
+      })
+
+      expect(matchRes.statusCode).toBe(200)
+      expect(matchRes.json()).toEqual(report)
       expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
     })
 
@@ -400,30 +524,50 @@ describe('preset', () => {
       }
     })
 
-    it('cleans up channel listener when client request emits close early without throwing or writing', () => {
+    it('ignores req close and cleans up channel listener only when res emits close before writableEnded', () => {
       const channel = new FakeServerChannel()
       const handler = createReportMiddleware(() => channel)
-      const req = new FakeRequest(PERFORMANCE_REPORT_ENDPOINT)
-      const res = createFakeResponse()
 
-      handler(req, res)
+      // Closing req (e.g. GET body stream finished in Node 18+) must NOT abort the response
+      const req1 = new FakeRequest(PERFORMANCE_REPORT_ENDPOINT)
+      const res1 = createFakeResponse()
+      handler(req1, res1)
 
-      const {requestId} = getLastReportRequest(channel)
+      const req1Id = getLastReportRequest(channel).requestId
       expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(1)
-      expect(req.listenerCount('close')).toBe(1)
+      expect(req1.listenerCount('close')).toBe(0)
+      expect(res1.listenerCount('close')).toBe(1)
 
-      req.emit('close')
+      req1.emit('close')
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(1)
+
+      const report = {version: 2, storyId: 'button--primary', status: 'passed', findings: []}
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId: req1Id, report})
+      expect(res1.statusCode).toBe(200)
+      expect(res1.json()).toEqual(report)
+      expect(res1.listenerCount('close')).toBe(0)
+
+      // Closing res early (client disconnect before writableEnded) cleans up without writing or throwing
+      const req2 = new FakeRequest(PERFORMANCE_REPORT_ENDPOINT)
+      const res2 = createFakeResponse()
+      handler(req2, res2)
+
+      const req2Id = getLastReportRequest(channel).requestId
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(1)
+      expect(res2.listenerCount('close')).toBe(1)
+
+      res2.emit('close')
 
       expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
-      expect(req.listenerCount('close')).toBe(0)
-      expect(res.endCalls).toBe(0)
+      expect(res2.listenerCount('close')).toBe(0)
+      expect(res2.endCalls).toBe(0)
 
       // Subsequent responses or elapsed timers must not write or throw
       expect(() => {
-        channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report: {version: 2}})
+        channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId: req2Id, report: {version: 2}})
         vi.advanceTimersByTime(10_000)
       }).not.toThrow()
-      expect(res.endCalls).toBe(0)
+      expect(res2.endCalls).toBe(0)
     })
 
     it('rejects Sec-Fetch-Site: cross-site requests with 403 without emitting REQUEST_REPORT', () => {

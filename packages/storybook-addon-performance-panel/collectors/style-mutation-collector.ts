@@ -139,7 +139,7 @@ export class StyleMutationCollector implements MetricCollector<StyleMetrics> {
     this.#styleWriteCount = 0
     this.#domMutationCount = 0
     this.#domMutationSampleDurationsMs = []
-    this.#lastDomMutationSampleTime = 0
+    this.#lastDomMutationSampleTime = this.#observer ? performance.now() : 0
   }
 
   /** Call on each frame to check for thrashing */

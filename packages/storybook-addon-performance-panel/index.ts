@@ -7,6 +7,7 @@ export default start
 
 // Public API for manual per-story usage (framework-agnostic)
 export type {
+  EvaluatePerformanceReportOptions,
   PerformanceFinding,
   PerformanceMeasurementInfo,
   PerformanceReport,

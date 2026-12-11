@@ -83,6 +83,65 @@ describe('evaluatePerformanceReport', () => {
     expect(explicitIdle.measurement.observedFrames).toBe(0)
   })
 
+  it('returns insufficient-data for idle React stories with profilers and for hidden tabs with zero observed frames', () => {
+    const healthyProfilers = {
+      'Story(story--idle-react)': makeReactMetrics({
+        reactRenderCount: 2,
+        reactMountCount: 1,
+        reactPostMountMaxDuration: 4,
+        slowReactUpdates: 0,
+        maxCommitLag: 3,
+      }),
+    }
+
+    const idleReactReport = evaluatePerformanceReport(
+      'story--idle-react',
+      makeMetrics({observedFrameIntervals: 0}),
+      healthyProfilers,
+      {collecting: false, windowMs: 0},
+    )
+    expect(idleReactReport.status).toBe('insufficient-data')
+    expect(idleReactReport.measurement.collecting).toBe(false)
+    expect(idleReactReport.measurement.observedFrames).toBe(0)
+
+    const inferredIdleReactReport = evaluatePerformanceReport(
+      'story--idle-react-inferred',
+      makeMetrics({observedFrameIntervals: 0}),
+      healthyProfilers,
+    )
+    expect(inferredIdleReactReport.status).toBe('insufficient-data')
+    expect(inferredIdleReactReport.measurement.collecting).toBe(false)
+
+    const hiddenTabReport = evaluatePerformanceReport(
+      'story--hidden-tab',
+      makeMetrics({observedFrameIntervals: 0, domElements: 120}),
+      {},
+      {collecting: true, windowMs: 500},
+    )
+    expect(hiddenTabReport.status).toBe('insufficient-data')
+    expect(hiddenTabReport.measurement.collecting).toBe(true)
+    expect(hiddenTabReport.measurement.observedFrames).toBe(0)
+
+    // Actual React error findings must still surface even when browser collectors are idle
+    const idleReactFailure = evaluatePerformanceReport(
+      'story--idle-react-fail',
+      makeMetrics({observedFrameIntervals: 0}),
+      {
+        'Story(story--idle-react-fail)': makeReactMetrics({
+          reactPostMountMaxDuration: 25,
+        }),
+      },
+      {collecting: false, windowMs: 0},
+    )
+    expect(idleReactFailure.status).toBe('failed')
+    expect(idleReactFailure.findings).toEqual([
+      expect.objectContaining({
+        metric: 'reactPostMountMaxDuration',
+        status: 'error',
+      }),
+    ])
+  })
+
   it('returns version 2, passed status, measurement info, and empty findings for steady 60Hz and healthy metrics', () => {
     const steady60HzReport = evaluatePerformanceReport(
       'story--steady-60hz',
@@ -629,6 +688,29 @@ describe('evaluatePerformanceReport', () => {
     expect(fpsErr.status).toBe('failed')
     expect(fpsErr.findings).toEqual([
       expect.objectContaining({metric: 'fps', value: 25, status: 'error', threshold: 30}),
+    ])
+
+    // Warning-only override past default error bound warns instead of collapsing into error
+    const warningOnlyInp = evaluatePerformanceReport(
+      'story--budget-inp-warn-only',
+      makeMetrics({fps: 60, observedFrameIntervals: 60, inpMs: 700}),
+      {},
+      {budgets: {inpMs: {warning: 600}}},
+    )
+    expect(warningOnlyInp.status).toBe('warning')
+    expect(warningOnlyInp.findings).toEqual([
+      expect.objectContaining({metric: 'inpMs', value: 700, status: 'warning', threshold: 600}),
+    ])
+
+    const warningOnlyFps = evaluatePerformanceReport(
+      'story--budget-fps-warn-only',
+      makeMetrics({fps: 15, observedFrameIntervals: 60}),
+      {},
+      {budgets: {fps: {warning: 20}}},
+    )
+    expect(warningOnlyFps.status).toBe('warning')
+    expect(warningOnlyFps.findings).toEqual([
+      expect.objectContaining({metric: 'fps', value: 15, status: 'warning', threshold: 20}),
     ])
   })
 })

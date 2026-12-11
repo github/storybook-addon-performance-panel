@@ -129,9 +129,9 @@ HTTP status codes:
 
 - `200`: evaluated v2 `PerformanceReport` or `PerformanceReportSummary` JSON (check `status` for `'passed' | 'warning' | 'failed' | 'insufficient-data'`)
 - `403`: cross-site request blocked (`Sec-Fetch-Site: cross-site`)
-- `404`: no monitored story is currently active in preview
+- `404`: no monitored story is currently active in preview, or the requested `?storyId=` is not active in preview (`reason: 'story-mismatch'`)
 - `409`: the story changed while collecting a windowed report (`reason: 'story-changed'`)
-- `503`: server channel unavailable or timed out waiting for preview response
+- `503`: server channel unavailable, no preview tab is connected, or timed out waiting for preview response
 
 ## Architecture
 

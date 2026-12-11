@@ -55,6 +55,21 @@ function getReportResponses(): {requestId: string; storyId?: string; report: unk
     .map((call: unknown[]) => call[1] as {requestId: string; storyId?: string; report: unknown; reason?: string})
 }
 
+function waitForFrames(count = 3): Promise<void> {
+  return new Promise(resolve => {
+    let remaining = count
+    const step = () => {
+      remaining -= 1
+      if (remaining <= 0) {
+        resolve()
+      } else {
+        requestAnimationFrame(step)
+      }
+    }
+    requestAnimationFrame(step)
+  })
+}
+
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 describe('v2 test API, headless collection, React profiler composition, and report RPC', () => {
@@ -377,6 +392,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
         },
       })
       withPerformanceMonitor(() => '<div />', strictCtx)
+      await waitForFrames()
 
       previewCore.getActiveCore()?.manager.reportRender({
         profilerId: `Story(${strictStoryId})`,
@@ -396,6 +412,15 @@ describe('v2 test API, headless collection, React profiler composition, and repo
 
       // Programmatic override on getStoryPerformanceReport() can relax the story budget
       expect(getStoryPerformanceReport({budgets: {reactPostMountMaxDuration: 10}})?.status).toBe('passed')
+
+      // Programmatic override merges with story budgets instead of discarding unrelated story budgets
+      const mergedReport = getStoryPerformanceReport({budgets: {fps: 50}})
+      expect(mergedReport?.status).toBe('failed')
+      expect(mergedReport?.findings).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({metric: 'reactPostMountMaxDuration', status: 'error', threshold: 5}),
+        ]),
+      )
 
       await expect(
         afterEachPerformanceReport({
@@ -426,6 +451,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
         },
       })
       withPerformanceMonitor(() => '<div />', relaxedCtx)
+      await waitForFrames()
 
       previewCore.getActiveCore()?.manager.reportRender({
         profilerId: `Story(${relaxedStoryId})`,
@@ -483,15 +509,23 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       ])
     })
 
-    it('filters REQUEST_REPORT by storyId and ignores non-matching storyIds silently', () => {
+    it('filters REQUEST_REPORT by storyId and emits reason: story-mismatch for non-matching storyIds', () => {
       const storyId = 'rpc--story-target'
       withPerformanceMonitor(() => '<div />', makeCtx({id: storyId}))
       const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
 
       mockChannel.emit.mockClear()
       handleRequestReport({requestId: 'req-other', collectMs: 0, storyId: 'rpc--different-story'})
-      expect(getReportResponses()).toEqual([])
+      expect(getReportResponses()).toEqual([
+        {
+          requestId: 'req-other',
+          storyId,
+          report: null,
+          reason: 'story-mismatch',
+        },
+      ])
 
+      mockChannel.emit.mockClear()
       handleRequestReport({requestId: 'req-match', collectMs: 0, storyId})
       expect(getReportResponses()).toEqual([
         {
@@ -619,6 +653,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       expect(getReportResponses()).toEqual([
         {
           requestId: 'req-pending',
+          storyId,
           report: null,
           reason: 'story-changed',
         },
@@ -645,6 +680,54 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       handleRequestReport({requestId: 'req-disabled', collectMs: 200})
 
       expect(getReportResponses()).toEqual([{requestId: 'req-disabled', report: null, reason: 'no-active-story'}])
+    })
+
+    it('clears activeCore on docs mode transitions (docsRendered, docsPrepared, setCurrentStory viewMode: docs)', () => {
+      for (const [eventName, payload] of [
+        ['docsRendered', undefined],
+        ['docsPrepared', undefined],
+        ['setCurrentStory', {storyId: 'docs--page', viewMode: 'docs'}],
+      ] as const) {
+        withPerformanceMonitor(() => '<div />', makeCtx({id: `rpc--before-${eventName}`}))
+        expect(getStoryMetrics()?.storyId).toBe(`rpc--before-${eventName}`)
+
+        const handleSetCurrentStory = getLatestChannelHandler('setCurrentStory')
+        // Staying in story viewMode or omitting viewMode must NOT clear activeCore
+        handleSetCurrentStory({storyId: `rpc--before-${eventName}`, viewMode: 'story'})
+        handleSetCurrentStory({storyId: `rpc--before-${eventName}`})
+        expect(getStoryMetrics()?.storyId).toBe(`rpc--before-${eventName}`)
+
+        const handleTransition = getLatestChannelHandler(eventName)
+        handleTransition(payload)
+
+        expect(previewCore.getActiveCore()).toBeNull()
+        expect(getStoryMetrics()).toBeNull()
+
+        const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
+        mockChannel.emit.mockClear()
+        handleRequestReport({requestId: `req-${eventName}`, collectMs: 0})
+
+        expect(getReportResponses()).toEqual([{requestId: `req-${eventName}`, report: null, reason: 'no-active-story'}])
+      }
+    })
+
+    it('skips monitoring when withPerformanceMonitor runs with ctx.viewMode === docs', () => {
+      withPerformanceMonitor(() => '<div />', makeCtx({id: 'rpc--story-before-docs', viewMode: 'story'}))
+      expect(getStoryMetrics()?.storyId).toBe('rpc--story-before-docs')
+
+      const result: unknown = withPerformanceMonitor(
+        () => '<docs />',
+        makeCtx({id: 'rpc--docs-story', viewMode: 'docs'}),
+      )
+      expect(result).toBe('<docs />')
+      expect(previewCore.getActiveCore()).toBeNull()
+      expect(getStoryMetrics()).toBeNull()
+
+      const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
+      mockChannel.emit.mockClear()
+      handleRequestReport({requestId: 'req-docs-decorator', collectMs: 0})
+
+      expect(getReportResponses()).toEqual([{requestId: 'req-docs-decorator', report: null, reason: 'no-active-story'}])
     })
   })
 })

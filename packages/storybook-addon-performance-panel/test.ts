@@ -45,6 +45,7 @@ export function getStoryPerformanceReport(options?: {budgets?: PerformanceBudget
 }
 
 export type {
+  EvaluatePerformanceReportOptions,
   PerformanceFinding,
   PerformanceMeasurementInfo,
   PerformanceReport,

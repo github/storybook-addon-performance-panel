@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {OverheadTelemetry} from '../../core/overhead-telemetry'
-import {StyleMutationCollector} from '../style-mutation-collector'
+import {DOM_MUTATION_SAMPLE_INTERVAL_MS, StyleMutationCollector} from '../style-mutation-collector'
 
 // Helper to wait for MutationObserver callbacks (microtask)
 const flushMutations = () => new Promise(resolve => setTimeout(resolve, 0))
@@ -163,6 +163,42 @@ describe('StyleMutationCollector', () => {
       expect(metrics.thrashingScore).toBe(0)
 
       container.removeChild(el)
+    })
+
+    it('re-anchors DOM mutation sample timestamp on reset while running', async () => {
+      let mockNow = 60_000
+      vi.spyOn(performance, 'now').mockImplementation(() => mockNow)
+      vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']})
+
+      try {
+        collector.start()
+
+        // Simulate time passing before reset()
+        mockNow = 120_000
+        collector.reset()
+
+        // Mutate DOM immediately after reset()
+        for (let i = 0; i < 10; i++) {
+          container.appendChild(document.createElement('span'))
+        }
+        await flushMutations()
+
+        // Advance one 200ms sampling interval
+        mockNow += DOM_MUTATION_SAMPLE_INTERVAL_MS
+        vi.advanceTimersByTime(DOM_MUTATION_SAMPLE_INTERVAL_MS)
+
+        const metrics = collector.getMetrics()
+        expect(metrics.domMutationFrames).toEqual([10])
+        expect(metrics.domMutationSampleDurationsMs).toEqual([DOM_MUTATION_SAMPLE_INTERVAL_MS])
+
+        const totalDuration = metrics.domMutationSampleDurationsMs.reduce((sum, d) => sum + d, 0)
+        const totalMutations = metrics.domMutationFrames.reduce((sum, count) => sum + count, 0)
+        const mutationsPerSecond = Math.round((totalMutations * 1000) / totalDuration)
+        expect(mutationsPerSecond).toBe(50)
+      } finally {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+      }
     })
 
     it('ignores style changes outside the story container', async () => {

@@ -6,7 +6,7 @@ v2 makes the universal (framework-agnostic) entry the default, moves React Profi
 
 ### Breaking changes
 
-- **Default entry is now universal (no React dependency):** `@github-ui/storybook-addon-performance-panel`, `./preset`, and `./preview` now collect browser metrics only. React Profiler support moved to `@github-ui/storybook-addon-performance-panel/react`, `./react/preset`, and `./react/preview` (which also exports `withReactProfiler`). `./universal`, `./universal/preset`, and `./universal/preview` remain in v2 as deprecated aliases to the default entry (with no runtime warning).
+- **Default entry is now universal (no React dependency):** `@github-ui/storybook-addon-performance-panel`, `./preset`, and `./preview` now collect browser metrics only. React Profiler support moved to `@github-ui/storybook-addon-performance-panel/react` (which also exports `withReactProfiler`), `./react/preset`, and `./react/preview`. `./universal`, `./universal/preset`, and `./universal/preview` remain in v2 as deprecated aliases to the default entry (with no runtime warning).
 - **Minimum Storybook and Node versions:** Requires `storybook` `^11.0.0` (and `@storybook/react` `^11.0.0` and `react` `^18 || ^19` when using `./react`) and Node `>=24`.
 - **Renamed addon and panel IDs:** `ADDON_ID` changed to `'storybook-addon-performance-panel'` and `PANEL_ID` changed to `'storybook-addon-performance-panel/panel'`. Both constants are now exported from `.` and `./react`.
 - **Removed `./components` and `performanceStore`:** Deleted `PerformanceProvider`, `ProfiledComponent`, `ReactProfilerWrapper`, and `performanceStore`. Use the addon decorators (`withPerformanceMonitor` / `withReactProfiler`).
