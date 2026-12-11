@@ -299,6 +299,27 @@ describe('evaluatePerformanceReport', () => {
     ])
   })
 
+  it('flags 0 FPS as an error when frames were observed during collection', () => {
+    const zeroFpsReport = evaluatePerformanceReport(
+      'story--fps-zero',
+      makeMetrics({fps: 0, observedFrameIntervals: 5}),
+      {},
+      {collecting: true},
+    )
+
+    expect(zeroFpsReport.status).toBe('failed')
+    expect(zeroFpsReport.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          metric: 'fps',
+          value: 0,
+          status: 'error',
+          threshold: THRESHOLDS.FPS_WARNING,
+        }),
+      ]),
+    )
+  })
+
   it('flags warning and error findings for browser metrics (inpMs, longTasks, layoutShiftScore)', () => {
     const warningReport = evaluatePerformanceReport(
       'story--browser-warn',

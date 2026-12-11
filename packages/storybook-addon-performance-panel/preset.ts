@@ -33,6 +33,7 @@ const DEFAULT_COLLECT_MS = 0
 const MIN_COLLECT_MS = 0
 const MAX_COLLECT_MS = 5_000
 const NULL_GRACE_MS = 150
+const MAX_IN_FLIGHT_REPORTS = 8
 
 const FAILURE_PRIORITY = {
   NO_ACTIVE_STORY: 1,
@@ -85,13 +86,17 @@ function parseClampedInt(raw: string | null, fallback: number, min: number, max:
   return Math.max(min, Math.min(max, Math.round(parsed)))
 }
 
-function isCrossSiteRequest(headers: ServerRequestLike['headers']): boolean {
+function isDisallowedFetchSite(headers: ServerRequestLike['headers']): boolean {
   if (!headers) return false
   for (const [name, value] of Object.entries(headers)) {
     if (name.toLowerCase() !== 'sec-fetch-site') continue
-    if (Array.isArray(value)) {
-      if (value.some(entry => entry.trim().toLowerCase() === 'cross-site')) return true
-    } else if (typeof value === 'string' && value.trim().toLowerCase() === 'cross-site') {
+    const entries = Array.isArray(value) ? value : typeof value === 'string' ? [value] : []
+    if (
+      entries.some(entry => {
+        const normalized = entry.trim().toLowerCase()
+        return normalized === 'cross-site' || normalized === 'same-site'
+      })
+    ) {
       return true
     }
   }
@@ -133,11 +138,13 @@ function isMatchingReportResponse(
  * Storybook server channel and responds with JSON.
  */
 export function createReportMiddleware(getChannel: () => ServerChannelLike | null): ServerRouteHandler {
+  let inFlightCount = 0
+
   return (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     res.setHeader('Cache-Control', 'no-store')
 
-    if (isCrossSiteRequest(req.headers)) {
+    if (isDisallowedFetchSite(req.headers)) {
       res.statusCode = 403
       res.end(JSON.stringify({error: 'Cross-site requests to the performance report endpoint are not allowed'}))
       return
@@ -149,6 +156,14 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
       res.end(JSON.stringify({error: 'Storybook server channel is not available'}))
       return
     }
+
+    if (inFlightCount >= MAX_IN_FLIGHT_REPORTS) {
+      res.statusCode = 429
+      res.end(JSON.stringify({error: 'Too many concurrent performance report requests'}))
+      return
+    }
+
+    inFlightCount += 1
 
     const parsedUrl = new URL(req.url ?? PERFORMANCE_REPORT_ENDPOINT, 'http://localhost')
     const timeoutMs = parseClampedInt(
@@ -171,6 +186,7 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
 
     const requestId = randomUUID()
     let settled = false
+    let cleanedUp = false
     let failureGraceTimerId: ReturnType<typeof setTimeout> | null = null
     let pendingFailure: {priority: number; statusCode: number; body: Record<string, unknown>} | null = null
 
@@ -191,6 +207,9 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
     }
 
     const cleanup = () => {
+      if (cleanedUp) return
+      cleanedUp = true
+      inFlightCount = Math.max(0, inFlightCount - 1)
       clearTimeout(timeoutId)
       if (failureGraceTimerId !== null) {
         clearTimeout(failureGraceTimerId)
@@ -249,6 +268,15 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
         return
       }
 
+      if (payload.reason === 'collection-reset') {
+        if (storyId && payload.storyId && payload.storyId !== storyId) return
+        recordPendingFailure(FAILURE_PRIORITY.STORY_CHANGED, 409, {
+          error: 'Collection was reset while capturing performance report',
+          reason: 'collection-reset',
+        })
+        return
+      }
+
       if (payload.reason === 'story-mismatch') {
         recordPendingFailure(FAILURE_PRIORITY.STORY_MISMATCH, 404, {
           error: `Story "${storyId ?? ''}" is not currently active in preview`,
@@ -265,6 +293,7 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
     const handleClose = () => {
       if (settled) return
       settled = true
+      channel.emit(PERF_EVENTS.CANCEL_REPORT, {requestId})
       cleanup()
     }
 
@@ -272,9 +301,13 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
     res.on?.('close', handleClose)
 
     const timeoutId = setTimeout(() => {
-      finish(503, {
-        error: 'Timed out waiting for preview performance report. Ensure a Storybook story is open in a browser.',
-      })
+      if (pendingFailure) {
+        finish(pendingFailure.statusCode, pendingFailure.body)
+      } else {
+        finish(503, {
+          error: 'Timed out waiting for preview performance report. Ensure a Storybook story is open in a browser.',
+        })
+      }
     }, timeoutMs + collectMs)
 
     channel.emit(PERF_EVENTS.REQUEST_REPORT, {requestId, collectMs, reset, storyId})

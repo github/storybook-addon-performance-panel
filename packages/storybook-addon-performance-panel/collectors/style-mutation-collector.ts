@@ -156,11 +156,16 @@ export class StyleMutationCollector implements MetricCollector<StyleMetrics> {
   }
 
   getMetrics(): StyleMetrics {
+    const hasPendingMutations = this.#observer !== null && this.#domMutationCount > 0
     return {
       styleWrites: this.#styleWrites,
       cssVarChanges: this.#cssVarChanges,
-      domMutationFrames: this.#domMutationFrames,
-      domMutationSampleDurationsMs: this.#domMutationSampleDurationsMs,
+      domMutationFrames: hasPendingMutations
+        ? [...this.#domMutationFrames, this.#domMutationCount]
+        : [...this.#domMutationFrames],
+      domMutationSampleDurationsMs: hasPendingMutations
+        ? [...this.#domMutationSampleDurationsMs, Math.max(1, performance.now() - this.#lastDomMutationSampleTime)]
+        : [...this.#domMutationSampleDurationsMs],
       thrashingScore: this.#thrashingScore,
     }
   }

@@ -748,5 +748,153 @@ describe('preset', () => {
         expect(fullRes.json()).toEqual(fullReport)
       }
     })
+
+    it('bounds in-flight requests to 8, returning 429 for the 9th until an earlier request finishes or closes', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+
+      const responses: FakeResponse[] = []
+      const requestIds: string[] = []
+      for (let i = 0; i < 8; i++) {
+        const res = createFakeResponse()
+        handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500`), res)
+        responses.push(res)
+        requestIds.push(getLastReportRequest(channel).requestId)
+      }
+
+      expect(channel.emitted.filter(e => e.eventName === PERF_EVENTS.REQUEST_REPORT)).toHaveLength(8)
+
+      // 9th concurrent request is immediately rejected with 429
+      const res9 = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500`), res9)
+      expect(res9.writableEnded).toBe(true)
+      expect(res9.statusCode).toBe(429)
+      expect(res9.headers['cache-control']).toBe('no-store')
+      expect(res9.json()).toEqual({error: expect.any(String) as unknown})
+      expect(channel.emitted.filter(e => e.eventName === PERF_EVENTS.REQUEST_REPORT)).toHaveLength(8)
+
+      // Completing one earlier request frees a slot for a new request
+      const report = {version: 2, storyId: 'button--primary', status: 'passed', findings: []}
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId: requestIds[0], report})
+      expect(responses[0]?.statusCode).toBe(200)
+
+      const res10 = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500`), res10)
+      expect(res10.writableEnded).toBe(false)
+      expect(channel.emitted.filter(e => e.eventName === PERF_EVENTS.REQUEST_REPORT)).toHaveLength(9)
+
+      // Closing a client connection also frees a slot
+      const res11 = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500`), res11)
+      expect(res11.statusCode).toBe(429)
+
+      res10.emit('close')
+      const res12 = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500`), res12)
+      expect(res12.writableEnded).toBe(false)
+      expect(channel.emitted.filter(e => e.eventName === PERF_EVENTS.REQUEST_REPORT)).toHaveLength(10)
+
+      // Clean up remaining open responses
+      for (const res of [...responses.slice(1), res12]) {
+        res.emit('close')
+      }
+    })
+
+    it('emits CANCEL_REPORT when a client disconnects before receiving a response', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+      const res = createFakeResponse()
+
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500`), res)
+      const {requestId} = getLastReportRequest(channel)
+
+      res.emit('close')
+
+      expect(channel.emitted).toContainEqual({
+        eventName: 'storybook-addon-performance-panel/cancel-report',
+        args: [{requestId}],
+      })
+    })
+
+    it('rejects Sec-Fetch-Site: same-site requests with 403 without emitting REQUEST_REPORT', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+
+      for (const headers of [
+        {'Sec-Fetch-Site': 'same-site'},
+        {'sec-fetch-site': 'Same-Site'},
+        {'sec-fetch-site': ['same-origin', 'same-site']},
+      ]) {
+        const req = new FakeRequest(PERFORMANCE_REPORT_ENDPOINT, headers)
+        const res = createFakeResponse()
+
+        handler(req, res)
+
+        expect(res.statusCode).toBe(403)
+        expect(res.headers['cache-control']).toBe('no-store')
+        expect(res.headers['content-type']).toContain('application/json')
+        expect(res.json()).toEqual({error: expect.any(String) as unknown})
+      }
+
+      expect(channel.emitted).toEqual([])
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
+    })
+
+    it('returns a recorded pendingFailure instead of 503 when the overall timeout fires before the grace timer', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+      const res = createFakeResponse()
+
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=5000&timeout=2000`), res)
+      const {requestId} = getLastReportRequest(channel)
+
+      vi.advanceTimersByTime(4_500)
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId,
+        storyId: 'story-a--default',
+        report: null,
+        reason: 'story-changed',
+      })
+      expect(res.writableEnded).toBe(false)
+
+      // Overall timeout fires at t = 7000ms before the grace delay elapses
+      vi.advanceTimersByTime(2_500)
+
+      expect(res.writableEnded).toBe(true)
+      expect(res.statusCode).toBe(409)
+      expect(res.headers['cache-control']).toBe('no-store')
+      expect(res.json()).toEqual({
+        error: expect.any(String) as unknown,
+        reason: 'story-changed',
+      })
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
+    })
+
+    it('maps reason: collection-reset to 409 JSON', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+      const res = createFakeResponse()
+
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=200`), res)
+      const {requestId} = getLastReportRequest(channel)
+
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId,
+        storyId: 'a',
+        report: null,
+        reason: 'collection-reset',
+      })
+
+      vi.advanceTimersByTime(350)
+
+      expect(res.writableEnded).toBe(true)
+      expect(res.statusCode).toBe(409)
+      expect(res.headers['cache-control']).toBe('no-store')
+      expect(res.json()).toEqual({
+        error: expect.any(String) as unknown,
+        reason: 'collection-reset',
+      })
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
+    })
   })
 })

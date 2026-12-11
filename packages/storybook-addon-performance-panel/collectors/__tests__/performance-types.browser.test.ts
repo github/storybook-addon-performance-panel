@@ -201,5 +201,6 @@ describe('Addon identifiers', () => {
     expect(PERF_EVENTS.REQUEST_METRICS).toContain(ADDON_ID)
     expect(PERF_EVENTS.REQUEST_REPORT).toContain(ADDON_ID)
     expect(PERF_EVENTS.REPORT_RESPONSE).toContain(ADDON_ID)
+    expect(PERF_EVENTS.CANCEL_REPORT).toContain(ADDON_ID)
   })
 })

@@ -219,7 +219,11 @@ export class PerformanceMonitorCore {
     for (const id of this.manager.getProfilerIds()) {
       const profilerMetrics = this.manager.getProfilerMetrics(id)
       if (profilerMetrics) {
-        profilers[id] = profilerMetrics
+        profilers[id] = {
+          ...profilerMetrics,
+          reactUpdateDurations: [...profilerMetrics.reactUpdateDurations],
+          commitLagHistory: [...profilerMetrics.commitLagHistory],
+        }
       }
     }
     return {
@@ -307,6 +311,25 @@ export class PerformanceMonitorCore {
     channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, storyId: this.storyId, report})
   }
 
+  /** Cancel an in-flight windowed report request and release the channel lease if none remain. */
+  cancelReportRequest(payload?: {requestId?: string}): void {
+    const targetRequestId = payload?.requestId
+    if (!targetRequestId) return
+
+    let matched = false
+    for (const [timerId, requestId] of this.pendingReportRequests) {
+      if (requestId === targetRequestId) {
+        clearTimeout(timerId)
+        this.pendingReportRequests.delete(timerId)
+        matched = true
+      }
+    }
+
+    if (matched && this.pendingReportRequests.size === 0) {
+      this.releaseCollection('channel')
+    }
+  }
+
   /** Set up channel listeners. Browser collectors begin when at least one consumer holds a lease. */
   start(): void {
     const channel = addons.getChannel()
@@ -385,19 +408,7 @@ export class PerformanceMonitorCore {
    * Removes channel listeners and clears intervals and pending report timers.
    */
   stop(): void {
-    if (this.pendingReportRequests.size > 0) {
-      const channel = addons.getChannel()
-      for (const [timerId, requestId] of this.pendingReportRequests) {
-        clearTimeout(timerId)
-        channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
-          requestId,
-          storyId: this.storyId,
-          report: null,
-          reason: 'story-changed',
-        })
-      }
-      this.pendingReportRequests.clear()
-    }
+    this.#invalidatePendingReports('story-changed', false)
 
     this.consumers.clear()
     this.isStarted = false
@@ -416,9 +427,29 @@ export class PerformanceMonitorCore {
 
   /** Reset all collector metrics without changing lifecycle state. */
   reset(): void {
+    this.#invalidatePendingReports('collection-reset')
     this.manager.reset()
     if (this.manager.isRunning) {
       this.collectionStartedAt = performance.now()
+    }
+  }
+
+  #invalidatePendingReports(reason: 'story-changed' | 'collection-reset', releaseChannelLease = true): void {
+    if (this.pendingReportRequests.size === 0) return
+
+    const channel = addons.getChannel()
+    for (const [timerId, requestId] of this.pendingReportRequests) {
+      clearTimeout(timerId)
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId,
+        storyId: this.storyId,
+        report: null,
+        reason,
+      })
+    }
+    this.pendingReportRequests.clear()
+    if (releaseChannelLease) {
+      this.releaseCollection('channel')
     }
   }
 
@@ -519,6 +550,10 @@ export function ensureReportChannelListener(): void {
     shared.activeCore.handleReportRequest(payload)
   }
 
+  const handleCancelReport = (payload?: {requestId?: string}) => {
+    shared.activeCore?.cancelReportRequest(payload)
+  }
+
   const handleDocsMode = () => {
     setActiveCore(null)
   }
@@ -536,11 +571,13 @@ export function ensureReportChannelListener(): void {
   }
 
   channel.on(PERF_EVENTS.REQUEST_REPORT, handleRequestReport)
+  channel.on(PERF_EVENTS.CANCEL_REPORT, handleCancelReport)
   channel.on('docsPrepared', handleDocsMode)
   channel.on('setCurrentStory', handleSetCurrentStory)
 
   shared.reportChannelCleanup = () => {
     channel.off(PERF_EVENTS.REQUEST_REPORT, handleRequestReport)
+    channel.off(PERF_EVENTS.CANCEL_REPORT, handleCancelReport)
     channel.off('docsPrepared', handleDocsMode)
     channel.off('setCurrentStory', handleSetCurrentStory)
   }

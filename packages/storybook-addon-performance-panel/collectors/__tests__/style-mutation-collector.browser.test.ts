@@ -88,6 +88,37 @@ describe('StyleMutationCollector', () => {
 
       container.removeChild(parent)
     })
+
+    it('includes pending partial DOM mutations in getMetrics() before the 200ms sample interval elapses', async () => {
+      let mockNow = 10_000
+      vi.spyOn(performance, 'now').mockImplementation(() => mockNow)
+      vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']})
+
+      try {
+        collector.start()
+
+        for (let i = 0; i < 25; i++) {
+          const el = document.createElement('span')
+          container.appendChild(el)
+          container.removeChild(el)
+        }
+        await flushMutations()
+
+        // Advance less than the 200ms sample interval without firing setInterval
+        mockNow += 50
+
+        const metrics = collector.getMetrics()
+        const totalMutations = metrics.domMutationFrames.reduce((sum, count) => sum + count, 0)
+
+        expect(metrics.domMutationFrames.length).toBeGreaterThan(0)
+        expect(totalMutations).toBeGreaterThanOrEqual(50)
+        expect(metrics.domMutationSampleDurationsMs).toHaveLength(metrics.domMutationFrames.length)
+        expect(metrics.domMutationSampleDurationsMs.every(duration => duration > 0)).toBe(true)
+      } finally {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+      }
+    })
   })
 
   describe('checkThrashing', () => {

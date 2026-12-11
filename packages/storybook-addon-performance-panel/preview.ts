@@ -15,10 +15,11 @@
 import type {ProjectAnnotations, Renderer} from 'storybook/internal/types'
 
 import {installPreviewReportListener} from './core/preview-core'
-import {afterEachPerformanceReport, withPerformanceMonitor} from './decorators/universal'
+import {afterEachPerformanceReport, beforeEachPerformanceReport, withPerformanceMonitor} from './decorators/universal'
 
 const preview: ProjectAnnotations<Renderer> = {
   decorators: [withPerformanceMonitor],
+  beforeEach: [beforeEachPerformanceReport],
   afterEach: [afterEachPerformanceReport],
 }
 

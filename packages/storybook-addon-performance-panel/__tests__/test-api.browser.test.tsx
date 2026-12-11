@@ -22,6 +22,7 @@ vi.mock('storybook/preview-api', () => ({
 // ── Import modules after mocks are registered ───────────────────────────────
 
 const previewCore = await import('../core/preview-core')
+const {default: preview} = await import('../preview')
 const {withPerformanceMonitor, afterEachPerformanceReport} = await import('../decorators/universal')
 const {withReactProfiler} = await import('../decorators/react')
 const {disableHeadlessCollection, enableHeadlessCollection, getStoryMetrics, getStoryPerformanceReport} =
@@ -174,6 +175,58 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       expect(report?.storyId).toBe(storyId)
       expect(report?.profilers[profilerId]).toEqual(snapshot?.profilers[profilerId])
     })
+
+    it('returns immutable ReactMetrics snapshots that do not mutate on subsequent renders', async () => {
+      const storyId = 'react-counter--immutable-snapshot'
+      const ctx = makeCtx({id: storyId})
+
+      function CounterStory() {
+        const [count, setCount] = useState(0)
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              setCount(c => c + 1)
+            }}
+          >
+            Count: {count}
+          </button>
+        )
+      }
+
+      const storyElement = withPerformanceMonitor(() => withReactProfiler(CounterStory, ctx), ctx) as React.ReactElement
+
+      const screen = await render(storyElement)
+      await screen.getByRole('button', {name: 'Count: 0'}).click()
+      await expect.element(screen.getByRole('button', {name: 'Count: 1'})).toBeVisible()
+
+      const profilerId = `Story(${storyId})`
+      const snap1 = getStoryMetrics()
+      const snap1Profiler = snap1?.profilers[profilerId]
+      expect(snap1Profiler).toBeDefined()
+
+      const initialRenderCount = snap1Profiler?.reactRenderCount ?? 0
+      const initialUpdateDurations = [...(snap1Profiler?.reactUpdateDurations ?? [])]
+      const initialCommitLagHistory = [...(snap1Profiler?.commitLagHistory ?? [])]
+      expect(initialRenderCount).toBeGreaterThanOrEqual(2)
+      expect(initialUpdateDurations.length).toBeGreaterThanOrEqual(1)
+      expect(initialCommitLagHistory.length).toBeGreaterThanOrEqual(2)
+
+      // Trigger a second post-mount render/commit
+      await screen.getByRole('button', {name: 'Count: 1'}).click()
+      await expect.element(screen.getByRole('button', {name: 'Count: 2'})).toBeVisible()
+
+      const snap2 = getStoryMetrics()
+      const snap2Profiler = snap2?.profilers[profilerId]
+      expect(snap2Profiler?.reactRenderCount).toBeGreaterThan(initialRenderCount)
+      expect(snap2Profiler?.reactUpdateDurations.length).toBeGreaterThan(initialUpdateDurations.length)
+      expect(snap2Profiler?.commitLagHistory.length).toBeGreaterThan(initialCommitLagHistory.length)
+
+      // Earlier snapshot must remain untouched
+      expect(snap1Profiler?.reactRenderCount).toBe(initialRenderCount)
+      expect(snap1Profiler?.reactUpdateDurations).toEqual(initialUpdateDurations)
+      expect(snap1Profiler?.commitLagHistory).toEqual(initialCommitLagHistory)
+    })
   })
 
   describe('cross-bundle module copy', () => {
@@ -283,15 +336,16 @@ describe('v2 test API, headless collection, React profiler composition, and repo
           measurement: expect.objectContaining({
             collecting: true,
             observedFrames: expect.any(Number) as unknown,
-            windowMs: 0,
+            windowMs: expect.any(Number) as unknown,
             frameBudget: expect.any(Number) as unknown,
           }) as unknown,
         }) as unknown,
         status: 'passed',
       })
 
-      const call = addReport.mock.calls[0]?.[0] as {result: {measurement: {observedFrames: number}}}
+      const call = addReport.mock.calls[0]?.[0] as {result: {measurement: {observedFrames: number; windowMs: number}}}
       expect(call.result.measurement.observedFrames).toBeGreaterThanOrEqual(1)
+      expect(call.result.measurement.windowMs).toBeGreaterThanOrEqual(0)
     })
 
     it('uses an independent report lease for parameters.performancePanel.report that survives disableHeadlessCollection()', async () => {
@@ -323,11 +377,13 @@ describe('v2 test API, headless collection, React profiler composition, and repo
           storyId: 'after-each--param-report',
           measurement: expect.objectContaining({
             collecting: true,
-            windowMs: 25,
+            windowMs: expect.any(Number) as unknown,
           }) as unknown,
         }) as unknown,
         status: 'passed',
       })
+      const call = addReport.mock.calls[0]?.[0] as {result: {measurement: {windowMs: number}}}
+      expect(call.result.measurement.windowMs).toBeGreaterThanOrEqual(20)
     })
 
     it('skips reporting when parameters.performancePanel.disable is true even with headless enabled', async () => {
@@ -488,6 +544,77 @@ describe('v2 test API, headless collection, React profiler composition, and repo
           status: 'passed',
         }),
       )
+    })
+
+    it('reports real elapsed collection duration in measurement.windowMs instead of settleMs', async () => {
+      enableHeadlessCollection()
+      const addReport = vi.fn()
+      const ctx = makeCtx({
+        id: 'after-each--real-window-ms',
+        parameters: {performancePanel: {budgets: NEUTRAL_FRAME_BUDGETS}},
+      })
+      withPerformanceMonitor(() => '<div />', ctx)
+
+      await new Promise(resolve => setTimeout(resolve, 120))
+
+      await afterEachPerformanceReport({
+        ...ctx,
+        reporting: {addReport},
+      } as unknown as AfterEachContext)
+
+      expect(addReport).toHaveBeenCalledOnce()
+      const call = addReport.mock.calls[0]?.[0] as {result: {measurement: {windowMs: number}}}
+      expect(call.result.measurement.windowMs).toBeGreaterThanOrEqual(80)
+    })
+
+    it('clears stale metrics between reruns of the same story via preview.beforeEach', async () => {
+      enableHeadlessCollection()
+      const storyId = 'rerun--same-story'
+      const profilerId = `Story(${storyId})`
+      const ctx = makeCtx({id: storyId})
+
+      // Run 1 records React mount and update renders
+      withPerformanceMonitor(() => '<div />', ctx)
+      previewCore.getActiveCore()?.manager.reportRender({
+        profilerId,
+        storyId,
+        phase: 'mount',
+        actualDuration: 5,
+        baseDuration: 5,
+        startTime: 10,
+        commitTime: 15,
+      })
+      previewCore.getActiveCore()?.manager.reportRender({
+        profilerId,
+        storyId,
+        phase: 'update',
+        actualDuration: 12,
+        baseDuration: 12,
+        startTime: 20,
+        commitTime: 32,
+      })
+      expect(getStoryMetrics()?.metrics.reactRenderCount).toBe(2)
+      expect(getStoryMetrics()?.profilers[profilerId]?.reactMountCount).toBe(1)
+
+      // Storybook invokes preview.beforeEach before Run 2 of the same story
+      const beforeEachHooks = Array.isArray(preview.beforeEach)
+        ? preview.beforeEach
+        : preview.beforeEach
+          ? [preview.beforeEach]
+          : []
+      expect(beforeEachHooks.length).toBeGreaterThan(0)
+      for (const hook of beforeEachHooks) {
+        await hook(ctx)
+      }
+
+      // Run 2 mounts the same story ID and must start with clean metrics
+      withPerformanceMonitor(() => '<div />', ctx)
+      const run2Metrics = getStoryMetrics()
+      expect(run2Metrics?.storyId).toBe(storyId)
+      expect(run2Metrics?.metrics.reactRenderCount).toBe(0)
+      expect(run2Metrics?.metrics.reactMountCount).toBe(0)
+      expect(run2Metrics?.metrics.reactPostMountUpdateCount).toBe(0)
+      expect(run2Metrics?.profilers).toEqual({})
     })
   })
 
@@ -789,6 +916,76 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       handleRequestReport({requestId: 'req-direct-docs', collectMs: 0})
 
       expect(getReportResponses()).toEqual([{requestId: 'req-direct-docs', report: null, reason: 'no-active-story'}])
+    })
+
+    it('invalidates pending windowed reports with reason: collection-reset when a concurrent reset: true request arrives', () => {
+      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'performance']})
+
+      const storyId = 'rpc--concurrent-reset'
+      withPerformanceMonitor(() => '<div />', makeCtx({id: storyId}))
+      const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
+
+      mockChannel.emit.mockClear()
+      handleRequestReport({requestId: 'req-1', collectMs: 500})
+      expect(getReportResponses()).toHaveLength(0)
+
+      vi.advanceTimersByTime(200)
+      handleRequestReport({requestId: 'req-2', collectMs: 200, reset: true})
+
+      // req-1 must immediately be invalidated with collection-reset
+      expect(getReportResponses()).toEqual([
+        {
+          requestId: 'req-1',
+          storyId,
+          report: null,
+          reason: 'collection-reset',
+        },
+      ])
+
+      // req-2 completes after its 200ms window and req-1 never emits a duplicate response
+      vi.advanceTimersByTime(200)
+      expect(getReportResponses()).toEqual([
+        {
+          requestId: 'req-1',
+          storyId,
+          report: null,
+          reason: 'collection-reset',
+        },
+        {
+          requestId: 'req-2',
+          storyId,
+          report: expect.objectContaining({
+            version: 2,
+            storyId,
+            measurement: expect.objectContaining({collecting: true, windowMs: 200}) as unknown,
+          }) as unknown,
+        },
+      ])
+
+      vi.advanceTimersByTime(500)
+      expect(getReportResponses()).toHaveLength(2)
+      expect(previewCore.getActiveCore()?.manager.isRunning).toBe(false)
+    })
+
+    it('cancels a pending windowed report and releases the channel lease on CANCEL_REPORT', () => {
+      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'performance']})
+
+      const storyId = 'rpc--cancel-report'
+      withPerformanceMonitor(() => '<div />', makeCtx({id: storyId}))
+      const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
+
+      mockChannel.emit.mockClear()
+      handleRequestReport({requestId: 'req-cancel', collectMs: 500})
+      expect(previewCore.getActiveCore()?.manager.isRunning).toBe(true)
+
+      const handleCancelReport = getLatestChannelHandler('storybook-addon-performance-panel/cancel-report')
+      handleCancelReport({requestId: 'req-cancel'})
+
+      // Channel lease must be released immediately and no response emitted later
+      expect(previewCore.getActiveCore()?.manager.isRunning).toBe(false)
+
+      vi.advanceTimersByTime(500)
+      expect(getReportResponses()).toEqual([])
     })
   })
 })

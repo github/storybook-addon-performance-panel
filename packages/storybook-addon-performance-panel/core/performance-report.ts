@@ -340,7 +340,9 @@ export function evaluatePerformanceReport(
 
   for (const check of BROWSER_METRIC_CHECKS) {
     const value = reportMetrics[check.metric]
-    if (value === null || value <= 0) continue
+    if (value === null || (check.metric === 'fps' ? value < 0 || (value === 0 && observedFrames === 0) : value <= 0)) {
+      continue
+    }
 
     const defaultGood = resolveThreshold(check.good, frameBudget)
     const defaultWarning = resolveThreshold(check.warning, frameBudget)

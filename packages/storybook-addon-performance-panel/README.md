@@ -128,9 +128,10 @@ Query parameters:
 HTTP status codes:
 
 - `200`: evaluated v2 `PerformanceReport` or `PerformanceReportSummary` JSON (check `status` for `'passed' | 'warning' | 'failed' | 'insufficient-data'`)
-- `403`: cross-site request blocked (`Sec-Fetch-Site: cross-site`)
+- `403`: cross-site or same-site browser request blocked (`Sec-Fetch-Site: cross-site` or `same-site`; `same-origin`, `none`, and headerless CLI/MCP clients are allowed)
 - `404`: no monitored story is currently active in preview, or the requested `?storyId=` is not active in preview (`reason: 'story-mismatch'`)
-- `409`: the story changed while collecting a windowed report (`reason: 'story-changed'`)
+- `409`: the story changed (`reason: 'story-changed'`) or collection was reset (`reason: 'collection-reset'`) while collecting a windowed report
+- `429`: too many concurrent report requests are already in flight
 - `503`: server channel unavailable, no preview tab is connected, or timed out waiting for preview response
 
 ## Architecture

@@ -128,6 +128,8 @@ export const PERF_EVENTS = {
   REQUEST_REPORT: `${ADDON_ID}/request-report`,
   /** Preview → Server/Client: Evaluated performance report payload */
   REPORT_RESPONSE: `${ADDON_ID}/report-response`,
+  /** Server/Client → Preview: Cancel an in-flight performance report request */
+  CANCEL_REPORT: `${ADDON_ID}/cancel-report`,
 } as const
 
 // ============================================================================
