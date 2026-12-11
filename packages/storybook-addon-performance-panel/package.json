@@ -26,36 +26,14 @@
     "layout-shift",
     "react"
   ],
+  "engines": {
+    "node": ">=22.12"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./react": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./universal": {
-      "types": "./dist/index-universal.d.ts",
-      "default": "./dist/index-universal.js"
-    },
-    "./universal/preset": {
-      "types": "./dist/preset-universal.d.ts",
-      "default": "./dist/preset-universal.js"
-    },
-    "./universal/preview": {
-      "types": "./dist/preview-universal.d.ts",
-      "default": "./dist/preview-universal.js"
-    },
-    "./components": {
-      "types": "./dist/index-react.d.ts",
-      "default": "./dist/index-react.js"
-    },
-    "./manager": {
-      "types": "./dist/manager.d.ts",
-      "default": "./dist/manager.js"
-    },
-    "./package.json": "./package.json",
     "./preset": {
       "types": "./dist/preset.d.ts",
       "default": "./dist/preset.js"
@@ -63,7 +41,36 @@
     "./preview": {
       "types": "./dist/preview.d.ts",
       "default": "./dist/preview.js"
-    }
+    },
+    "./react": {
+      "types": "./dist/index-react.d.ts",
+      "default": "./dist/index-react.js"
+    },
+    "./react/preset": {
+      "types": "./dist/preset.d.ts",
+      "default": "./dist/preset.js"
+    },
+    "./react/preview": {
+      "types": "./dist/preview-react.d.ts",
+      "default": "./dist/preview-react.js"
+    },
+    "./universal": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./universal/preset": {
+      "types": "./dist/preset.d.ts",
+      "default": "./dist/preset.js"
+    },
+    "./universal/preview": {
+      "types": "./dist/preview.d.ts",
+      "default": "./dist/preview.js"
+    },
+    "./manager": {
+      "types": "./dist/manager.d.ts",
+      "default": "./dist/manager.js"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist/**/*",
@@ -84,21 +91,19 @@
     ],
     "previewEntries": [
       "preview.ts",
-      "preview-universal.ts",
+      "preview-react.ts",
       "index.ts",
-      "index-universal.ts",
       "index-react.ts"
     ],
     "nodeEntries": [
-      "preset.ts",
-      "preset-universal.ts"
+      "preset.ts"
     ]
   },
   "peerDependencies": {
     "@storybook/icons": "^2.0.0",
-    "@storybook/react": "^10.1.0 || >=11.0.0-0 <12.0.0-0",
+    "@storybook/react": "^11.0.0",
     "react": "^19",
-    "storybook": "^10.1.0 || >=11.0.0-0 <12.0.0-0"
+    "storybook": "^11.0.0"
   },
   "peerDependenciesMeta": {
     "@storybook/react": {

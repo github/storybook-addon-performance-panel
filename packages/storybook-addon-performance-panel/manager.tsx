@@ -7,7 +7,6 @@
  * @module manager
  */
 
-import React from 'react'
 import {addons, types} from 'storybook/manager-api'
 
 import {ADDON_ID, PANEL_ID} from './core/performance-types'
@@ -24,7 +23,6 @@ addons.register(ADDON_ID, () => {
     type: types.PANEL,
     title: '⚡ Performance',
     match: ({viewMode}) => viewMode === 'story',
-    // Required for React 19 compatibility with Storybook manager (see storybookjs/storybook#32095)
-    render: ({active}) => React.createElement(PerformancePanel, {active: !!active}),
+    render: ({active}) => <PerformancePanel active={Boolean(active)} />,
   })
 })

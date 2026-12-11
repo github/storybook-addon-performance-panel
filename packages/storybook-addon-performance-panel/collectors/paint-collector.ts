@@ -14,11 +14,11 @@ import {
 import type {MetricCollector} from './types'
 
 export interface PaintMetrics {
-  paintCount: number
-  scriptEvalTime: number
+  initialPaintMilestones: number
+  scriptResourceLoadTime: number
   scriptResourceCount: number
   scriptResources: ScriptResourceAttribution[]
-  compositorLayers: number | null
+  layerPromotionCandidates: number | null
 }
 
 /**
@@ -53,12 +53,12 @@ const LAYER_SCAN_CHUNK_SIZE = 50
  * frame timing and main thread metrics.
  */
 export class PaintCollector implements MetricCollector<PaintMetrics> {
-  #paintCount = 0
+  #initialPaintMilestones = 0
   #paintEntries = new Set<string>()
-  #scriptEvalTime = 0
+  #scriptResourceLoadTime = 0
   #scriptResourceCount = 0
   #scriptResources: ScriptResourceAttribution[] = []
-  #compositorLayers: number | null = null
+  #layerPromotionCandidates: number | null = null
 
   /** Elements currently known to have compositor-layer-promoting properties */
   #layerElements = new Set<Element>()
@@ -93,7 +93,7 @@ export class PaintCollector implements MetricCollector<PaintMetrics> {
 
     this.#stopLayerTracking()
     this.#layerElements.clear()
-    this.#compositorLayers = null
+    this.#layerPromotionCandidates = null
     this.#startLayerTracking()
   }
 
@@ -110,7 +110,7 @@ export class PaintCollector implements MetricCollector<PaintMetrics> {
             const key = `${entry.name}:${String(entry.startTime)}`
             if (!this.#paintEntries.has(key)) {
               this.#paintEntries.add(key)
-              this.#paintCount++
+              this.#initialPaintMilestones++
             }
           }
         }
@@ -135,7 +135,7 @@ export class PaintCollector implements MetricCollector<PaintMetrics> {
               const resourceEntry = entry as PerformanceResourceTiming
               if (resourceEntry.initiatorType === 'script') {
                 const scriptTime = Math.max(0, resourceEntry.responseEnd - resourceEntry.fetchStart)
-                this.#scriptEvalTime += scriptTime
+                this.#scriptResourceLoadTime += scriptTime
                 this.#scriptResourceCount++
                 this.#scriptResources.push({
                   url: limitAttributionString(resourceEntry.name, 'unknown', ATTRIBUTION_URL_MAX_LENGTH),
@@ -178,12 +178,12 @@ export class PaintCollector implements MetricCollector<PaintMetrics> {
   }
 
   reset(): void {
-    this.#paintCount = 0
+    this.#initialPaintMilestones = 0
     this.#paintEntries.clear()
-    this.#scriptEvalTime = 0
+    this.#scriptResourceLoadTime = 0
     this.#scriptResourceCount = 0
     this.#scriptResources = []
-    this.#compositorLayers = null
+    this.#layerPromotionCandidates = null
     this.#layerElements.clear()
     this.#pendingChecks.clear()
     this.#clearPendingScanElements()
@@ -257,7 +257,7 @@ export class PaintCollector implements MetricCollector<PaintMetrics> {
     this.#pendingChecks.clear()
     this.#clearPendingScanElements()
     this.#hasRemovals = false
-    this.#compositorLayers = null
+    this.#layerPromotionCandidates = null
 
     if (this.#container) {
       for (const child of this.#container.children) {
@@ -351,7 +351,7 @@ export class PaintCollector implements MetricCollector<PaintMetrics> {
     }
 
     this.#clearPendingScanElements()
-    this.#compositorLayers = this.#layerElements.size
+    this.#layerPromotionCandidates = this.#layerElements.size
   }
 
   #hasLayerPromotion(el: Element): boolean {
@@ -374,11 +374,11 @@ export class PaintCollector implements MetricCollector<PaintMetrics> {
 
   getMetrics(): PaintMetrics {
     return {
-      paintCount: this.#paintCount,
-      scriptEvalTime: this.#scriptEvalTime,
+      initialPaintMilestones: this.#initialPaintMilestones,
+      scriptResourceLoadTime: this.#scriptResourceLoadTime,
       scriptResourceCount: this.#scriptResourceCount,
       scriptResources: this.#scriptResources.map(resource => ({...resource})),
-      compositorLayers: this.#compositorLayers,
+      layerPromotionCandidates: this.#layerPromotionCandidates,
     }
   }
 }

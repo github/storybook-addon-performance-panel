@@ -89,11 +89,11 @@ describe('PaintCollector', () => {
   describe('getMetrics', () => {
     it('returns initial metrics', () => {
       const metrics = collector.getMetrics()
-      expect(metrics.paintCount).toBe(0)
-      expect(metrics.scriptEvalTime).toBe(0)
+      expect(metrics.initialPaintMilestones).toBe(0)
+      expect(metrics.scriptResourceLoadTime).toBe(0)
       expect(metrics.scriptResourceCount).toBe(0)
       expect(metrics.scriptResources).toEqual([])
-      expect(metrics.compositorLayers).toBeNull()
+      expect(metrics.layerPromotionCandidates).toBeNull()
     })
 
     it('counts paint events', () => {
@@ -111,7 +111,7 @@ describe('PaintCollector', () => {
       )
 
       const metrics = collector.getMetrics()
-      expect(metrics.paintCount).toBe(2)
+      expect(metrics.initialPaintMilestones).toBe(2)
     })
 
     it('deduplicates initial paint milestones across observer deliveries', () => {
@@ -136,7 +136,7 @@ describe('PaintCollector', () => {
       )
 
       const metrics = collector.getMetrics()
-      expect(metrics.paintCount).toBe(2)
+      expect(metrics.initialPaintMilestones).toBe(2)
     })
 
     it('tracks script resource loading time', () => {
@@ -160,7 +160,7 @@ describe('PaintCollector', () => {
       )
 
       const metrics = collector.getMetrics()
-      expect(metrics.scriptEvalTime).toBe(50)
+      expect(metrics.scriptResourceLoadTime).toBe(50)
       expect(metrics.scriptResourceCount).toBe(1)
       expect(metrics.scriptResources).toEqual([
         expect.objectContaining({url: '/assets/story.js', initiatorType: 'script', duration: 50}),
@@ -182,7 +182,7 @@ describe('PaintCollector', () => {
       )
 
       const metrics = collector.getMetrics()
-      expect(metrics.scriptEvalTime).toBe(80) // 30 + 50
+      expect(metrics.scriptResourceLoadTime).toBe(80) // 30 + 50
     })
 
     it('counts script resources with zero-duration timing', () => {
@@ -206,7 +206,7 @@ describe('PaintCollector', () => {
       )
 
       expect(collector.getMetrics()).toMatchObject({
-        scriptEvalTime: 0,
+        scriptResourceLoadTime: 0,
         scriptResourceCount: 1,
         scriptResources: [expect.objectContaining({url: '/assets/cached.js', duration: 0})],
       })
@@ -251,7 +251,7 @@ describe('PaintCollector', () => {
       )
 
       const metrics = collector.getMetrics()
-      expect(metrics.scriptEvalTime).toBe(0)
+      expect(metrics.scriptResourceLoadTime).toBe(0)
     })
 
     it('includes buffered paint milestones but ignores stale resource entries', () => {
@@ -279,7 +279,11 @@ describe('PaintCollector', () => {
         {} as PerformanceObserver,
       )
 
-      expect(collector.getMetrics()).toMatchObject({paintCount: 1, scriptEvalTime: 0, scriptResourceCount: 0})
+      expect(collector.getMetrics()).toMatchObject({
+        initialPaintMilestones: 1,
+        scriptResourceLoadTime: 0,
+        scriptResourceCount: 0,
+      })
     })
   })
 
@@ -290,9 +294,9 @@ describe('PaintCollector', () => {
       container.appendChild(el)
 
       collector.start()
-      await waitUntil(() => collector.getMetrics().compositorLayers !== null)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates !== null)
 
-      expect(collector.getMetrics().compositorLayers).toBeGreaterThanOrEqual(1)
+      expect(collector.getMetrics().layerPromotionCandidates).toBeGreaterThanOrEqual(1)
 
       container.removeChild(el)
     })
@@ -303,9 +307,9 @@ describe('PaintCollector', () => {
       container.appendChild(el)
 
       collector.start()
-      await waitUntil(() => collector.getMetrics().compositorLayers !== null)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates !== null)
 
-      expect(collector.getMetrics().compositorLayers).toBeGreaterThanOrEqual(1)
+      expect(collector.getMetrics().layerPromotionCandidates).toBeGreaterThanOrEqual(1)
 
       container.removeChild(el)
     })
@@ -316,10 +320,10 @@ describe('PaintCollector', () => {
       container.appendChild(el)
 
       collector.start()
-      await waitUntil(() => collector.getMetrics().compositorLayers !== null)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates !== null)
 
       // A 2D transform alone is not treated as a layer-promotion candidate.
-      expect(collector.getMetrics().compositorLayers).not.toBeNull()
+      expect(collector.getMetrics().layerPromotionCandidates).not.toBeNull()
 
       container.removeChild(el)
     })
@@ -328,7 +332,7 @@ describe('PaintCollector', () => {
       collector.start()
 
       // Immediately after start, layers should still be null (scan is deferred)
-      expect(collector.getMetrics().compositorLayers).toBeNull()
+      expect(collector.getMetrics().layerPromotionCandidates).toBeNull()
     })
 
     it('cancels a pending idle scan when stopped', () => {
@@ -347,16 +351,16 @@ describe('PaintCollector', () => {
 
     it('incrementally tracks added elements via MutationObserver', async () => {
       collector.start()
-      await waitUntil(() => collector.getMetrics().compositorLayers !== null)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates !== null)
 
-      const baseline = collector.getMetrics().compositorLayers ?? 0
+      const baseline = collector.getMetrics().layerPromotionCandidates ?? 0
 
       const el = document.createElement('div')
       el.style.willChange = 'transform'
       container.appendChild(el)
-      await waitUntil(() => collector.getMetrics().compositorLayers === baseline + 1)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates === baseline + 1)
 
-      expect(collector.getMetrics().compositorLayers).toBe(baseline + 1)
+      expect(collector.getMetrics().layerPromotionCandidates).toBe(baseline + 1)
 
       container.removeChild(el)
     })
@@ -367,15 +371,15 @@ describe('PaintCollector', () => {
       container.appendChild(el)
 
       collector.start()
-      await waitUntil(() => collector.getMetrics().compositorLayers !== null)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates !== null)
 
-      const countWithEl = collector.getMetrics().compositorLayers ?? 0
+      const countWithEl = collector.getMetrics().layerPromotionCandidates ?? 0
       expect(countWithEl).toBeGreaterThanOrEqual(1)
 
       container.removeChild(el)
-      await waitUntil(() => collector.getMetrics().compositorLayers === countWithEl - 1)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates === countWithEl - 1)
 
-      expect(collector.getMetrics().compositorLayers).toBe(countWithEl - 1)
+      expect(collector.getMetrics().layerPromotionCandidates).toBe(countWithEl - 1)
     })
 
     it('tracks style attribute changes on existing elements', async () => {
@@ -383,19 +387,19 @@ describe('PaintCollector', () => {
       container.appendChild(el)
 
       collector.start()
-      await waitUntil(() => collector.getMetrics().compositorLayers !== null)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates !== null)
 
-      const baseline = collector.getMetrics().compositorLayers ?? 0
+      const baseline = collector.getMetrics().layerPromotionCandidates ?? 0
 
       el.style.willChange = 'transform'
-      await waitUntil(() => collector.getMetrics().compositorLayers === baseline + 1)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates === baseline + 1)
 
-      expect(collector.getMetrics().compositorLayers).toBe(baseline + 1)
+      expect(collector.getMetrics().layerPromotionCandidates).toBe(baseline + 1)
 
       el.style.willChange = 'auto'
-      await waitUntil(() => collector.getMetrics().compositorLayers === baseline)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates === baseline)
 
-      expect(collector.getMetrics().compositorLayers).toBe(baseline)
+      expect(collector.getMetrics().layerPromotionCandidates).toBe(baseline)
 
       container.removeChild(el)
     })
@@ -406,9 +410,9 @@ describe('PaintCollector', () => {
       document.body.appendChild(outsideElement)
 
       collector.start()
-      await waitUntil(() => collector.getMetrics().compositorLayers !== null)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates !== null)
 
-      expect(collector.getMetrics().compositorLayers).toBe(0)
+      expect(collector.getMetrics().layerPromotionCandidates).toBe(0)
       outsideElement.remove()
     })
 
@@ -428,11 +432,11 @@ describe('PaintCollector', () => {
       expect(idleCallbacks).toHaveLength(1)
 
       idleCallbacks.shift()?.({didTimeout: false, timeRemaining: () => 10})
-      expect(collector.getMetrics().compositorLayers).toBeNull()
+      expect(collector.getMetrics().layerPromotionCandidates).toBeNull()
       expect(idleCallbacks).toHaveLength(1)
 
       idleCallbacks.shift()?.({didTimeout: false, timeRemaining: () => 10})
-      expect(collector.getMetrics().compositorLayers).toBe(75)
+      expect(collector.getMetrics().layerPromotionCandidates).toBe(75)
       expect(telemetry.snapshot().callbacks['paint.layer-scan']?.count).toBe(2)
       expect(telemetry.snapshot().scans['paint.layer-elements']).toBe(75)
       expect(telemetry.snapshot().pendingWork['paint.idle-scan']).toEqual({current: 0, peak: 1})
@@ -440,12 +444,12 @@ describe('PaintCollector', () => {
 
     it('keeps the story root out of descendant layer counts', async () => {
       collector.start()
-      await waitUntil(() => collector.getMetrics().compositorLayers === 0)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates === 0)
 
       container.style.willChange = 'transform'
       await waitForIdle()
 
-      expect(collector.getMetrics().compositorLayers).toBe(0)
+      expect(collector.getMetrics().layerPromotionCandidates).toBe(0)
     })
 
     it('requeues an element that leaves and returns during a chunked scan', async () => {
@@ -462,7 +466,7 @@ describe('PaintCollector', () => {
 
       collector.start()
       idleCallbacks.shift()?.({didTimeout: false, timeRemaining: () => 10})
-      expect(collector.getMetrics().compositorLayers).toBeNull()
+      expect(collector.getMetrics().layerPromotionCandidates).toBeNull()
 
       target.remove()
       target.style.willChange = 'transform'
@@ -470,7 +474,7 @@ describe('PaintCollector', () => {
       await new Promise(resolve => setTimeout(resolve, 0))
 
       idleCallbacks.shift()?.({didTimeout: false, timeRemaining: () => 10})
-      expect(collector.getMetrics().compositorLayers).toBe(1)
+      expect(collector.getMetrics().layerPromotionCandidates).toBe(1)
     })
   })
 
@@ -495,26 +499,26 @@ describe('PaintCollector', () => {
       collector.reset()
 
       const metrics = collector.getMetrics()
-      expect(metrics.paintCount).toBe(0)
-      expect(metrics.scriptEvalTime).toBe(0)
+      expect(metrics.initialPaintMilestones).toBe(0)
+      expect(metrics.scriptResourceLoadTime).toBe(0)
     })
 
     it('rescans layer-promotion candidates after reset', async () => {
       collector.start()
-      await waitUntil(() => collector.getMetrics().compositorLayers !== null)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates !== null)
 
       const el = document.createElement('div')
       el.style.willChange = 'transform'
       container.appendChild(el)
-      await waitUntil(() => (collector.getMetrics().compositorLayers ?? 0) >= 1)
+      await waitUntil(() => (collector.getMetrics().layerPromotionCandidates ?? 0) >= 1)
 
       collector.reset()
-      // Immediately after reset, compositorLayers is null
-      expect(collector.getMetrics().compositorLayers).toBeNull()
+      // Immediately after reset, layerPromotionCandidates is null
+      expect(collector.getMetrics().layerPromotionCandidates).toBeNull()
 
-      await waitUntil(() => collector.getMetrics().compositorLayers !== null)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates !== null)
       // After idle scan completes, count is restored
-      expect(collector.getMetrics().compositorLayers).toBeGreaterThanOrEqual(1)
+      expect(collector.getMetrics().layerPromotionCandidates).toBeGreaterThanOrEqual(1)
 
       container.removeChild(el)
     })
@@ -530,11 +534,11 @@ describe('PaintCollector', () => {
 
     it('stops tracking layer changes after stop', async () => {
       collector.start()
-      await waitUntil(() => collector.getMetrics().compositorLayers !== null)
+      await waitUntil(() => collector.getMetrics().layerPromotionCandidates !== null)
 
       collector.stop()
 
-      const countAfterStop = collector.getMetrics().compositorLayers
+      const countAfterStop = collector.getMetrics().layerPromotionCandidates
 
       const el = document.createElement('div')
       el.style.willChange = 'transform'
@@ -542,7 +546,7 @@ describe('PaintCollector', () => {
       await waitForIdle()
 
       // Count should not change after stop
-      await expect.poll(() => collector.getMetrics().compositorLayers).toBe(countAfterStop)
+      await expect.poll(() => collector.getMetrics().layerPromotionCandidates).toBe(countAfterStop)
 
       container.removeChild(el)
     })

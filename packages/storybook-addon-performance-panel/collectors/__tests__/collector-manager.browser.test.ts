@@ -299,7 +299,10 @@ describe('CollectorManager', () => {
       expect(metrics).toHaveProperty('frameTime')
       expect(metrics).toHaveProperty('maxFrameTime')
       expect(metrics).toHaveProperty('inputLatency')
-      expect(metrics).toHaveProperty('paintTime')
+      expect(metrics).toHaveProperty('pointerFrameInterval')
+      expect(metrics).toHaveProperty('avgInputDelay')
+      expect(metrics).toHaveProperty('avgProcessingTime')
+      expect(metrics).toHaveProperty('avgPresentationDelay')
 
       // Memory metrics
       expect(metrics).toHaveProperty('memoryUsedMB')
@@ -336,7 +339,7 @@ describe('CollectorManager', () => {
 
       // DOM metrics
       expect(metrics).toHaveProperty('domElements')
-      expect(metrics).toHaveProperty('forcedReflowCount')
+      expect(metrics).toHaveProperty('layerPromotionCandidates')
 
       // Element timing metrics
       expect(metrics).toHaveProperty('elementTimingSupported')
@@ -433,20 +436,23 @@ describe('CollectorManager', () => {
       expect(metrics.slowReactUpdates).toBe(1) // 20ms > 16ms
     })
 
-    it('exposes corrected metric aliases without changing deprecated values', () => {
+    it('maps renamed collector fields and interaction timing averages', () => {
       const inputMetrics = manager.collectors.input.getMetrics()
       vi.spyOn(manager.collectors.input, 'getMetrics').mockReturnValue({
         ...inputMetrics,
-        paintTimes: [8, 12],
-        maxPaintTime: 14,
-        paintJitter: 2,
+        pointerFrameIntervals: [8, 12],
+        maxPointerFrameInterval: 14,
+        pointerFrameJitter: 2,
+        avgInputDelay: 4.56,
+        avgProcessingTime: 12.34,
+        avgPresentationDelay: 3.21,
       })
       const paintMetrics = manager.collectors.paint.getMetrics()
       vi.spyOn(manager.collectors.paint, 'getMetrics').mockReturnValue({
         ...paintMetrics,
-        paintCount: 2,
-        scriptEvalTime: 33.3,
-        compositorLayers: 4,
+        initialPaintMilestones: 2,
+        scriptResourceLoadTime: 33.3,
+        layerPromotionCandidates: 4,
       })
       const styleMetrics = manager.collectors.style.getMetrics()
       vi.spyOn(manager.collectors.style, 'getMetrics').mockReturnValue({
@@ -456,22 +462,20 @@ describe('CollectorManager', () => {
       })
 
       const metrics = manager.computeMetrics()
-      const deprecatedMetrics = metrics as unknown as Record<string, unknown>
 
       expect(metrics.pointerFrameInterval).toBe(10)
-      expect(metrics.pointerFrameInterval).toBe(deprecatedMetrics.paintTime)
-      expect(metrics.maxPointerFrameInterval).toBe(deprecatedMetrics.maxPaintTime)
-      expect(metrics.pointerFrameJitter).toBe(deprecatedMetrics.paintJitter)
-      expect(metrics.initialPaintMilestones).toBe(deprecatedMetrics.paintCount)
-      expect(metrics.scriptResourceLoadTime).toBe(deprecatedMetrics.scriptEvalTime)
-      expect(metrics.layerPromotionCandidates).toBe(deprecatedMetrics.compositorLayers)
-      expect(metrics.inferredDroppedFrames).toBe(deprecatedMetrics.droppedFrames)
-      expect(deprecatedMetrics.forcedReflowCount).toBe(0)
-      expect(deprecatedMetrics.domMutationsPerFrame).toBe(3)
+      expect(metrics.maxPointerFrameInterval).toBe(14)
+      expect(metrics.pointerFrameJitter).toBe(2)
+      expect(metrics.avgInputDelay).toBe(4.6)
+      expect(metrics.avgProcessingTime).toBe(12.3)
+      expect(metrics.avgPresentationDelay).toBe(3.2)
+      expect(metrics.initialPaintMilestones).toBe(2)
+      expect(metrics.scriptResourceLoadTime).toBe(33.3)
+      expect(metrics.layerPromotionCandidates).toBe(4)
       expect(metrics.domMutationsPerSecond).toBe(10)
     })
 
-    it('does not report native LoAF evidence as the removed forced-reflow metric', () => {
+    it('reports native LoAF forced style and layout evidence directly', () => {
       const loafMetrics = manager.collectors.loaf.getMetrics()
       vi.spyOn(manager.collectors.loaf, 'getMetrics').mockReturnValue({
         ...loafMetrics,
@@ -480,7 +484,6 @@ describe('CollectorManager', () => {
 
       const metrics = manager.computeMetrics()
       expect(metrics.loafsWithForcedStyleAndLayout).toBe(2)
-      expect((metrics as unknown as Record<string, unknown>).forcedReflowCount).toBe(0)
     })
 
     it('rounds numeric values appropriately', () => {

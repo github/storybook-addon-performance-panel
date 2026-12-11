@@ -59,9 +59,9 @@ export interface InputMetrics {
   inputLatencies: number[]
   maxInputLatency: number
   inputJitter: number
-  paintTimes: number[]
-  maxPaintTime: number
-  paintJitter: number
+  pointerFrameIntervals: number[]
+  maxPointerFrameInterval: number
+  pointerFrameJitter: number
   /** Whether Event Timing API is supported (Chrome/Edge only) */
   eventTimingSupported: boolean
   interactionCount: number
@@ -107,10 +107,10 @@ export class InputCollector implements MetricCollector<InputMetrics> {
   #maxInputLatency = 0
   #inputJitter = 0
   #recentInputLatencies: number[] = []
-  #paintTimes: number[] = []
-  #maxPaintTime = 0
-  #paintJitter = 0
-  #recentPaintTimes: number[] = []
+  #pointerFrameIntervals: number[] = []
+  #maxPointerFrameInterval = 0
+  #pointerFrameJitter = 0
+  #recentPointerFrameIntervals: number[] = []
   #interactionCountEstimate = 0
   #interactionLatencies: number[] = []
   #inpMs = 0
@@ -348,10 +348,10 @@ export class InputCollector implements MetricCollector<InputMetrics> {
     this.#maxInputLatency = 0
     this.#inputJitter = 0
     this.#recentInputLatencies = []
-    this.#paintTimes = []
-    this.#maxPaintTime = 0
-    this.#paintJitter = 0
-    this.#recentPaintTimes = []
+    this.#pointerFrameIntervals = []
+    this.#maxPointerFrameInterval = 0
+    this.#pointerFrameJitter = 0
+    this.#recentPointerFrameIntervals = []
     this.#interactionCountEstimate = 0
     this.#interactionLatencies = []
     this.#inpMs = 0
@@ -376,9 +376,9 @@ export class InputCollector implements MetricCollector<InputMetrics> {
       inputLatencies: this.#inputLatencies,
       maxInputLatency: this.#maxInputLatency,
       inputJitter: this.#inputJitter,
-      paintTimes: this.#paintTimes,
-      maxPaintTime: this.#maxPaintTime,
-      paintJitter: this.#paintJitter,
+      pointerFrameIntervals: this.#pointerFrameIntervals,
+      maxPointerFrameInterval: this.#maxPointerFrameInterval,
+      pointerFrameJitter: this.#pointerFrameJitter,
       eventTimingSupported: this.#eventTimingSupported,
       interactionCount: this.#getInteractionCount(),
       interactionLatencies: this.#interactionLatencies,
@@ -448,8 +448,8 @@ export class InputCollector implements MetricCollector<InputMetrics> {
           this.#overheadTelemetry?.setPendingWork('input.paint-raf', 0)
           const processPaintFrame = () => {
             const paintEnd = performance.now()
-            const paintTime = paintEnd - rafTime
-            this.#processPaint(paintTime)
+            const pointerFrameInterval = paintEnd - rafTime
+            this.#processPointerFrameInterval(pointerFrameInterval)
             if (this.#pendingPointerEventTime !== null) this.#schedulePointerSample()
           }
           if (this.#overheadTelemetry) {
@@ -506,28 +506,28 @@ export class InputCollector implements MetricCollector<InputMetrics> {
     }
   }
 
-  #processPaint(paintTime: number): void {
-    addToWindow(this.#paintTimes, paintTime, PAINT_TIMES_WINDOW)
+  #processPointerFrameInterval(interval: number): void {
+    addToWindow(this.#pointerFrameIntervals, interval, PAINT_TIMES_WINDOW)
 
-    this.#maxPaintTime = updateMaxWithDecay(
-      this.#maxPaintTime,
-      paintTime,
+    this.#maxPointerFrameInterval = updateMaxWithDecay(
+      this.#maxPointerFrameInterval,
+      interval,
       MAX_PAINT_DECAY_THRESHOLD,
       MAX_PAINT_DECAY_RATE,
     )
 
-    // Paint jitter detection
-    this.#recentPaintTimes.push(paintTime)
-    if (this.#recentPaintTimes.length > 10) this.#recentPaintTimes.shift()
-    if (this.#recentPaintTimes.length >= JITTER_BASELINE_SIZE) {
-      const baseline = this.#recentPaintTimes.slice(0, -1)
+    // Pointer frame interval jitter detection
+    this.#recentPointerFrameIntervals.push(interval)
+    if (this.#recentPointerFrameIntervals.length > 10) this.#recentPointerFrameIntervals.shift()
+    if (this.#recentPointerFrameIntervals.length >= JITTER_BASELINE_SIZE) {
+      const baseline = this.#recentPointerFrameIntervals.slice(0, -1)
       const avgBaseline = computeAverage(baseline)
       if (
-        paintTime > avgBaseline * JITTER_MULTIPLIER &&
-        paintTime - avgBaseline > JITTER_PAINT_DELTA &&
-        paintTime > JITTER_PAINT_ABSOLUTE
+        interval > avgBaseline * JITTER_MULTIPLIER &&
+        interval - avgBaseline > JITTER_PAINT_DELTA &&
+        interval > JITTER_PAINT_ABSOLUTE
       ) {
-        this.#paintJitter++
+        this.#pointerFrameJitter++
       }
     }
   }

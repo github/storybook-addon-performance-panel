@@ -48,7 +48,7 @@ import {SyncIcon} from '@storybook/icons'
 import React from 'react'
 import {AddonPanel, Badge, Button, Code, PopoverProvider} from 'storybook/internal/components'
 import {useChannel, useStorybookState} from 'storybook/manager-api'
-import {useTheme} from 'storybook/theming'
+import {useTheme} from 'storybook/theming/emotion'
 
 import {computeP95} from './collectors/utils'
 import {
@@ -286,8 +286,6 @@ const Metric = React.memo(function Metric({
 }: MetricProps) {
   const hasDetail = detail != null || reserveDetailSpace === true
   const Container = hasDetail ? MetricItemWithDetail : MetricItem
-  // Spread so Storybook 10 (no `ariaLabel` prop) doesn't fail excess-property checks; 11 requires it.
-  const popoverA11yProps = {ariaLabel: `Info about ${label}`}
 
   return (
     <Container>
@@ -296,7 +294,7 @@ const Metric = React.memo(function Metric({
         {label}
         {isWebVital && <WebVitalBadge>Vital</WebVitalBadge>}
         {tooltip && (
-          <PopoverProvider {...popoverA11yProps} hasChrome={false} popover={tooltip}>
+          <PopoverProvider ariaLabel={`Info about ${label}`} hasChrome={false} popover={tooltip}>
             <InfoIcon type="button" aria-label={`Info about ${label}`}>
               i
             </InfoIcon>

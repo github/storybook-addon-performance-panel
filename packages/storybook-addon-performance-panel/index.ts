@@ -9,15 +9,19 @@ export default start
 export type {
   AttributionRect,
   ElementTimingAttribution,
+  InteractionInfo,
   LayoutShiftAttribution,
   LayoutShiftSourceAttribution,
+  LoAFDetails,
+  LoAFScriptAttribution,
   MetricProvenance,
   MetricQuality,
   MetricUnit,
   PerformanceMetricMetadata,
   PerformanceMetrics,
   PerformancePanelParameters,
+  ReactMetrics,
   ScriptResourceAttribution,
 } from './core/performance-types'
-export {PERFORMANCE_METRIC_METADATA} from './core/performance-types'
+export {ADDON_ID, PANEL_ID, PERFORMANCE_METRIC_METADATA} from './core/performance-types'
 export {withPerformanceMonitor} from './decorators/universal'

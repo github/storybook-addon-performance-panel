@@ -22,7 +22,6 @@ import {addons} from 'storybook/preview-api'
 
 import {CollectorManager} from '../collectors/collector-manager'
 import type {OverheadTelemetry} from './overhead-telemetry'
-import {performanceStore} from './performance-store'
 import {PERF_EVENTS} from './performance-types'
 
 // ============================================================================
@@ -122,7 +121,6 @@ export class PerformanceMonitorCore {
     this.manager = new CollectorManager({
       overheadTelemetry,
       onProfilerUpdate: (profilerStoryId, id, metrics) => {
-        performanceStore.updateProfiler(id, metrics)
         const payload = {id, metrics, storyId: profilerStoryId}
         this.overheadTelemetry?.measureSerialization(payload)
         addons.getChannel().emit(PERF_EVENTS.PROFILER_UPDATE, payload)
@@ -140,7 +138,6 @@ export class PerformanceMonitorCore {
         const computed = this.manager.computeMetrics()
         this.overheadTelemetry?.measureSerialization(computed)
         channel.emit(PERF_EVENTS.METRICS_UPDATE, computed)
-        performanceStore.setGlobalMetrics(computed)
       }
       if (this.overheadTelemetry) {
         this.overheadTelemetry.measureCallback('core.metrics-update', emit)
@@ -220,10 +217,9 @@ export class PerformanceMonitorCore {
     this.containerElement = null
   }
 
-  /** Reset all collector and stored metrics without changing lifecycle state. */
+  /** Reset all collector metrics without changing lifecycle state. */
   reset(): void {
     this.manager.reset()
-    performanceStore.resetAll()
   }
 
   #startLiveUpdates(emitMetrics: () => void): void {

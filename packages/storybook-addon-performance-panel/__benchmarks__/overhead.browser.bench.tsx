@@ -1,3 +1,4 @@
+import type {ReactNode} from 'react'
 import {flushSync} from 'react-dom'
 import {createRoot, type Root} from 'react-dom/client'
 import {addons} from 'storybook/preview-api'
@@ -6,8 +7,9 @@ import {afterAll, type BenchCompareOptions, describe, test, vi} from 'vitest'
 import {ATTRIBUTION_ENTRY_LIMIT, ATTRIBUTION_SOURCE_LIMIT} from '../collectors/attribution'
 import {OverheadTelemetry} from '../core/overhead-telemetry'
 import {DEFAULT_METRICS, PERF_EVENTS, type PerformanceMetrics} from '../core/performance-types'
-import {PerformanceMonitorCore} from '../core/preview-core'
-import {PerformanceProvider, ProfiledComponent} from '../react/performance-decorator'
+import {PerformanceMonitorCore, setActiveCore} from '../core/preview-core'
+import {withReactProfiler} from '../decorators/react'
+import {withPerformanceMonitor} from '../decorators/universal'
 
 vi.mock('storybook/preview-api', () => {
   type Listener = (...args: unknown[]) => void
@@ -241,19 +243,23 @@ function createReactWorkload(state: LifecycleState): WorkloadHarness {
   let root: Root | null = null
   let revision = 0
 
+  const storyContext = {
+    id: 'benchmark-react',
+    parameters: {},
+  } as Parameters<typeof withReactProfiler>[1]
+
+  const Story = () => <ReactWorkload revision={revision} />
+
   const render = () => {
     if (!root) throw new Error('React benchmark ran before setup')
     const currentRoot = root
-    const workload = <ReactWorkload revision={revision} />
 
     flushSync(() => {
       currentRoot.render(
         state === 'addon disabled' ? (
-          workload
+          <Story />
         ) : (
-          <PerformanceProvider storyId="benchmark-react">
-            <ProfiledComponent id="React benchmark">{workload}</ProfiledComponent>
-          </PerformanceProvider>
+          (withPerformanceMonitor(() => withReactProfiler(Story, storyContext), storyContext) as ReactNode)
         ),
       )
     })
@@ -270,6 +276,7 @@ function createReactWorkload(state: LifecycleState): WorkloadHarness {
       setup() {
         revision = 0
         container = document.createElement('div')
+        container.id = 'storybook-root'
         container.dataset.benchmarkRoot = 'react'
         document.body.appendChild(container)
         root = createRoot(container)
@@ -277,6 +284,7 @@ function createReactWorkload(state: LifecycleState): WorkloadHarness {
         if (state === 'panel visible') setPanelVisibility(true)
       },
       teardown() {
+        setActiveCore(null)
         if (root) {
           const currentRoot = root
           flushSync(() => {

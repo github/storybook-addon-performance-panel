@@ -176,7 +176,6 @@ export class CollectorManager {
 
   /**
    * Get the render reporter for React Profiler integration.
-   * Use this as the value for ReportReactRenderProfileContext.Provider.
    */
   get reportRender(): (info: RenderInfo) => void {
     return this.collectors.react.reportRender
@@ -309,11 +308,10 @@ export class CollectorManager {
     const avgFrameTime = computeAverage(frame.frameTimes)
     const fps = avgFrameTime > 0 ? Math.round(1000 / avgFrameTime) : 0
     const avgInputLatency = computeAverage(input.inputLatencies)
-    const avgPointerFrameInterval = computeAverage(input.paintTimes)
+    const avgPointerFrameInterval = computeAverage(input.pointerFrameIntervals)
     const pointerFrameInterval = Math.round(avgPointerFrameInterval * 10) / 10
-    const maxPointerFrameInterval = Math.round(input.maxPaintTime * 10) / 10
-    const scriptResourceLoadTime = Math.round(paint.scriptEvalTime * 10) / 10
-    const averageDomMutationsPerSample = computeAverage(style.domMutationFrames)
+    const maxPointerFrameInterval = Math.round(input.maxPointerFrameInterval * 10) / 10
+    const scriptResourceLoadTime = Math.round(paint.scriptResourceLoadTime * 10) / 10
     const totalDomMutations = style.domMutationFrames.reduce((sum, count) => sum + count, 0)
     const hasSampleDurations =
       style.domMutationSampleDurationsMs.length === style.domMutationFrames.length &&
@@ -321,7 +319,6 @@ export class CollectorManager {
     const totalDomMutationSampleDurationMs = hasSampleDurations
       ? style.domMutationSampleDurationsMs.reduce((sum, duration) => sum + duration, 0)
       : style.domMutationFrames.length * DOM_MUTATION_SAMPLE_INTERVAL_MS
-    const domMutationsPerSample = Math.round(averageDomMutationsPerSample)
     const domMutationsPerSecond =
       totalDomMutationSampleDurationMs > 0
         ? Math.round((totalDomMutations * 1000) / totalDomMutationSampleDurationMs)
@@ -344,12 +341,8 @@ export class CollectorManager {
       maxInputLatency: Math.round(input.maxInputLatency * 10) / 10,
       pointerFrameInterval,
       maxPointerFrameInterval,
-      pointerFrameJitter: input.paintJitter,
-      initialPaintMilestones: paint.paintCount,
-      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-      paintTime: pointerFrameInterval,
-      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-      maxPaintTime: maxPointerFrameInterval,
+      pointerFrameJitter: input.pointerFrameJitter,
+      initialPaintMilestones: paint.initialPaintMilestones,
       inputJitter: input.inputJitter,
       memoryUsedMB: memory.lastMemoryMB,
       memoryDeltaMB,
@@ -373,8 +366,6 @@ export class CollectorManager {
       lastLoaf: loaf.lastLoaf,
       worstLoaf: loaf.worstLoaf,
       // Continue with other metrics
-      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-      droppedFrames: frame.inferredDroppedFrames,
       frameJitter: frame.frameJitter,
       frameStability: frame.frameStability,
       styleWrites: style.styleWrites,
@@ -386,6 +377,9 @@ export class CollectorManager {
       eventTimingSupported: input.eventTimingSupported,
       interactionCount: input.interactionCount,
       inpMs: input.inpMs,
+      avgInputDelay: Math.round(input.avgInputDelay * 10) / 10,
+      avgProcessingTime: Math.round(input.avgProcessingTime * 10) / 10,
+      avgPresentationDelay: Math.round(input.avgPresentationDelay * 10) / 10,
       firstInputDelay: input.firstInputDelay,
       firstInputType: input.firstInputType,
       lastInteraction: input.lastInteraction,
@@ -398,30 +392,13 @@ export class CollectorManager {
       reactPostMountMaxDuration: react.reactPostMountMaxDuration,
       renderCascades: react.nestedUpdateCount,
       domElements: state.domElements,
-      // Deprecated compatibility field; global forced-reflow instrumentation was removed.
-      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-      forcedReflowCount: 0,
-      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-      eventListenerCount: 0, // Not currently tracked by collectors
-      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-      observerCount: 0, // Not currently tracked by collectors
       cssVarChanges: style.cssVarChanges,
       scriptResourceLoadTime,
       scriptResourceCount: paint.scriptResourceCount,
       scriptResources: paint.scriptResources,
-      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-      scriptEvalTime: scriptResourceLoadTime,
       gcPressure: Math.round(memory.gcPressure * 100) / 100,
-      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-      paintCount: paint.paintCount,
-      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-      paintJitter: input.paintJitter,
-      layerPromotionCandidates: paint.compositorLayers,
-      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-      compositorLayers: paint.compositorLayers,
+      layerPromotionCandidates: paint.layerPromotionCandidates,
       domMutationsPerSecond,
-      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-      domMutationsPerFrame: domMutationsPerSample,
       slowReactUpdates: react.slowReactUpdates,
       reactP95Duration: computeP95(react.reactUpdateDurations),
       // Element Timing metrics
