@@ -43,7 +43,7 @@ const ROOT_DISCOVERY_TIMEOUT_MS = 5_000
 const MAX_SETTLE_MS = 5_000
 
 /** Fallback timeout (ms) when waiting for animation frames in throttled/hidden tabs. */
-const RAF_SETTLE_FALLBACK_MS = 100
+const RAF_SETTLE_FALLBACK_MS = 500
 
 /**
  * Wait for `#storybook-root` to appear in the DOM, then call `onFound`.
@@ -158,14 +158,14 @@ interface StoryReportingLike {
   }) => void | Promise<void>
 }
 
-function waitForAnimationFrames(count: number): Promise<void> {
+function waitForAnimationFrames(minFrames: number, isReady?: () => boolean): Promise<void> {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
     return Promise.resolve()
   }
 
   return new Promise(resolve => {
     let settled = false
-    let remaining = count
+    let remaining = minFrames
     let rafId: number | null = null
 
     const finish = () => {
@@ -185,7 +185,7 @@ function waitForAnimationFrames(count: number): Promise<void> {
       rafId = null
       if (settled) return
       remaining -= 1
-      if (remaining <= 0) {
+      if (remaining <= 0 && (!isReady || isReady())) {
         finish()
       } else {
         rafId = requestAnimationFrame(step)
@@ -236,7 +236,14 @@ export async function afterEachPerformanceReport(context: StoryContext): Promise
   const settleMs = Math.max(0, Math.min(MAX_SETTLE_MS, rawSettleMs))
 
   if (typeof requestAnimationFrame === 'function') {
-    await waitForAnimationFrames(2)
+    await waitForAnimationFrames(2, () => {
+      const current = getActiveCore()
+      return (
+        current?.storyId !== context.id ||
+        !current.manager.isRunning ||
+        current.manager.computeMetrics().observedFrameIntervals > 0
+      )
+    })
   }
   if (settleMs > 0) {
     await new Promise(resolve => setTimeout(resolve, settleMs))
