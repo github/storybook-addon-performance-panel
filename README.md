@@ -63,6 +63,23 @@ Performance data can be collected without opening the manager panel for CI, Vite
 - **Browser bridge**: `window.__STORYBOOK_PERFORMANCE__` exposes `getReport(options?)`, `getSummaryReport(options?)`, `getMetrics()` (returns `StoryMetricsSnapshot | null`), `enableHeadlessCollection()`, and `disableHeadlessCollection()` for Playwright MCP and Chrome DevTools MCP.
 - **Dev-server HTTP JSON bridge**: Query `GET /__performance-panel/report` (an HTTP JSON endpoint for MCP/agent tooling, not an MCP Streamable HTTP server itself) on the running Storybook dev server with optional `?collectMs=<ms>&timeout=<ms>&reset=1&storyId=<id>&detail=summary|full` to fetch a live report over Storybook's server channel. Responds with `200` (full or compact summary report JSON), `403` (blocked for `Sec-Fetch-Site: cross-site` or `same-site` browser requests; same-origin and headerless CLI/MCP clients allowed), `404` (no monitored story active), `409` (story changed or collection reset mid-window), `429` (too many concurrent in-flight requests), or `503` (channel unavailable or timed out).
 
+## Migrating from v1
+
+1. Upgrade to Storybook 11+ (`^11.0.0`) and Node 24+.
+2. React projects: switch `.storybook/main.ts` and `.storybook/preview.ts` imports from `@github-ui/storybook-addon-performance-panel` to `@github-ui/storybook-addon-performance-panel/react`. Non-React projects can switch from `@github-ui/storybook-addon-performance-panel/universal` to `@github-ui/storybook-addon-performance-panel` (`./universal` remains as a silent alias in v2).
+3. Replace hardcoded `'primer-performance-monitor/panel'` panel IDs with `'storybook-addon-performance-panel/panel'` (or import `PANEL_ID` / `ADDON_ID`).
+4. Remove imports from `@github-ui/storybook-addon-performance-panel/components` (`PerformanceProvider`, `ProfiledComponent`, `ReactProfilerWrapper`); use `@github-ui/storybook-addon-performance-panel/react` (`withReactProfiler`) instead.
+5. Update removed v1 metric names and drop removed placeholders:
+   - `droppedFrames` -> `inferredDroppedFrames`
+   - `paintTime` -> `pointerFrameInterval`
+   - `maxPaintTime` -> `maxPointerFrameInterval`
+   - `paintCount` -> `initialPaintMilestones`
+   - `paintJitter` -> `pointerFrameJitter`
+   - `domMutationsPerFrame` -> `domMutationsPerSecond`
+   - `scriptEvalTime` -> `scriptResourceLoadTime`
+   - `compositorLayers` -> `layerPromotionCandidates`
+   - Removed: `forcedReflowCount`, `eventListenerCount`, `observerCount`
+
 ## Project Structure
 
 This is an npm workspaces monorepo:

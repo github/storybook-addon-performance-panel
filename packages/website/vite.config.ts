@@ -8,12 +8,16 @@ import remarkGfm from 'remark-gfm'
 import {defineConfig, loadEnv} from 'vite'
 import typedCssModules from 'vite-plugin-typed-css-modules'
 
+import {llmsTxtPlugin} from './llms-plugin.ts'
+
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '')
+  const basePath = env.BASE_PATH ?? '/'
 
   return {
-    base: env.BASE_PATH ?? '/',
+    base: basePath,
     plugins: [
+      llmsTxtPlugin(basePath),
       typedCssModules(),
       mdx({
         remarkPlugins: [remarkGfm],
@@ -43,7 +47,11 @@ export default defineConfig(({mode}) => {
         prerender: {
           enabled: true,
           crawlLinks: true,
-          filter: (page: {path: string}) => !page.path.includes('/examples/') && !page.path.includes('#'),
+          filter: (page: {path: string}) =>
+            !page.path.includes('/examples/') &&
+            !page.path.includes('#') &&
+            !page.path.endsWith('.txt') &&
+            !page.path.endsWith('.md'),
         },
       }),
       react({compiler: true}),

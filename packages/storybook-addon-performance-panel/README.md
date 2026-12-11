@@ -134,6 +134,23 @@ HTTP status codes:
 - `429`: too many concurrent report requests are already in flight
 - `503`: server channel unavailable, no preview tab is connected, or timed out waiting for preview response
 
+## Migrating from v1
+
+1. Upgrade to Storybook 11+ (`^11.0.0`) and Node 24+.
+2. React projects: switch `.storybook/main.ts` and `.storybook/preview.ts` imports from `@github-ui/storybook-addon-performance-panel` to `@github-ui/storybook-addon-performance-panel/react`. Non-React projects can switch from `@github-ui/storybook-addon-performance-panel/universal` to `@github-ui/storybook-addon-performance-panel` (`./universal` remains as a silent alias in v2).
+3. Replace hardcoded `'primer-performance-monitor/panel'` panel IDs with `'storybook-addon-performance-panel/panel'` (or import `PANEL_ID` / `ADDON_ID`).
+4. Remove imports from `@github-ui/storybook-addon-performance-panel/components` (`PerformanceProvider`, `ProfiledComponent`, `ReactProfilerWrapper`); use `@github-ui/storybook-addon-performance-panel/react` (`withReactProfiler`) instead.
+5. Update removed v1 metric names and drop removed placeholders:
+   - `droppedFrames` -> `inferredDroppedFrames`
+   - `paintTime` -> `pointerFrameInterval`
+   - `maxPaintTime` -> `maxPointerFrameInterval`
+   - `paintCount` -> `initialPaintMilestones`
+   - `paintJitter` -> `pointerFrameJitter`
+   - `domMutationsPerFrame` -> `domMutationsPerSecond`
+   - `scriptEvalTime` -> `scriptResourceLoadTime`
+   - `compositorLayers` -> `layerPromotionCandidates`
+   - Removed: `forcedReflowCount`, `eventListenerCount`, `observerCount`
+
 ## Architecture
 
 The addon consists of two main parts:

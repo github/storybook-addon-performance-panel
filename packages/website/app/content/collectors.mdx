@@ -9,6 +9,8 @@ Each collector uses one of two approaches:
 - **Direct measurement**: reads from a browser API designed specifically for the metric being measured. Examples: Event Timing API for INP, Layout Instability API for CLS, Long Animation Frames API for forced style/layout attribution, `performance.memory` for heap size.
 - **Indirect measurement**: infers metrics from general-purpose APIs when no dedicated API exists. Examples: `requestAnimationFrame` deltas for FPS, `MutationObserver` for style write detection, CSS scans for layer-promotion candidates.
 
+Buffered `PerformanceObserver` collectors (`LongAnimationFrameCollector`, `LayoutShiftCollector`, `ElementTimingCollector`, `InputCollector`, and `PaintCollector`) anchor their story epoch at collector construction time and observe with `buffered: true` on the first `start()` (and `buffered: false` when reopened) so mount-time entries are not lost before panel visibility arrives.
+
 ## Overview
 
 | Collector | Browser API | Method |
@@ -107,6 +109,8 @@ observer.observe({ type: 'long-animation-frame', buffered: true })
 
 Includes full script attribution (source URL, function name, invoker type) and native `forcedStyleAndLayoutDuration` tracking for forced style and layout detection without patching DOM prototypes. Essential for diagnosing INP issues.
 
+Per the W3C LoAF specification, Chromium dispatches `long-animation-frame` entries only to the top-level window. Inside Storybook's same-origin preview iframe, the collector observes `window.top.PerformanceObserver`, filters scripts to the preview window, and reports `loafSupported: false` in cross-origin iframes. Stale-entry filtering uses frame end time (`startTime + duration <= epoch`) so mount-time LoAFs are captured.
+
 | Aspect | Long Tasks | Long Animation Frames |
 |--------|------------|----------------------|
 | Scope | Any main thread work | Animation frame callbacks |
@@ -134,7 +138,7 @@ The 50ms threshold follows the RAIL model and aligns with the Lighthouse TBT cal
 
 ## MemoryCollector
 
-Uses `performance.memory`, the only JavaScript API for JS heap introspection.
+Uses `performance.memory`, the only JavaScript API for JS heap introspection. `sample()` updates heap usage on every snapshot while gating `gcPressure` updates behind a 200 ms minimum interval so polling frequency does not skew GC pressure.
 
 **Produces:** `baselineMemoryMB`, `peakMemoryMB`, `lastMemoryMB`, `gcPressure` (allocation rate in MB/s)
 
@@ -165,7 +169,7 @@ Detects three phases:
 
 ## StyleMutationCollector
 
-Uses `MutationObserver` scoped to the active story root to track inline style attribute changes, CSS variable mutations, and DOM churn (`domMutationsPerSecond`).
+Uses `MutationObserver` scoped to the active story root to track inline style attribute changes, CSS variable mutations, and DOM churn (`domMutationsPerSecond`). `getMetrics()` includes pending partial DOM mutation counts and elapsed duration before the 200 ms interval elapses.
 
 **Produces:** `styleWrites`, `cssVarChanges`, `domMutationsPerSecond`, `thrashingScore`
 

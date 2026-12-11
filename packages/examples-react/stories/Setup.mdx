@@ -136,14 +136,21 @@ import {
 } from '@github-ui/storybook-addon-performance-panel/test'
 ```
 
-### Storybook 11 `afterEach` reporting and Vitest
+Programmatic `{ budgets }` options shallow-merge over story `parameters.performancePanel.budgets`. Setting a warning-only override above a metric's default error bound disables the error tier for that metric.
 
-When headless collection or `parameters: { performancePanel: { report: true } }` is enabled, the addon waits for 2 animation frames (plus optional `settleMs`) and attaches a structured v2 `PerformanceReport` during Storybook 11's `afterEach` hook via `context.reporting.addReport({ type: 'performance', version: 2, result, status })` (captured in `@storybook/addon-vitest` `task.meta.reports`). Configure custom thresholds with `parameters.performancePanel.budgets` and set `parameters: { performancePanel: { report: true, failOnError: true } }` to throw on error-threshold findings so CI and `@storybook/addon-mcp` `test-run` surface regressions.
+### Storybook 11 lifecycle hooks and Vitest
 
-### Browser bridge and dev-server endpoint
+- **`beforeEach` reset**: automatically resets stale metrics between distinct test reruns of the same story without resetting on ordinary component rerenders.
+- **`afterEach` reporting**: when headless collection or `parameters: { performancePanel: { report: true } }` is enabled, the addon waits for 2 animation frames (plus optional `settleMs`) and attaches a structured v2 `PerformanceReport` via `context.reporting.addReport({ type: 'performance', version: 2, result, status })` (captured in `@storybook/addon-vitest` `task.meta.reports`).
+- **Measurement validity**: reports record real elapsed `measurement.windowMs` and return `status: 'insufficient-data'` when collectors were not running or zero frames were observed.
+- **Fail on error**: configure custom thresholds with `parameters.performancePanel.budgets` and set `failOnError: true` to throw on error-threshold findings in headless and Vitest test runs (without crashing interactive `storybook dev`) so CI and `@storybook/addon-mcp` `test-run` surface regressions.
+
+### Browser bridge and dev-server HTTP JSON bridge
 
 - **Browser bridge**: `window.__STORYBOOK_PERFORMANCE__` exposes `getReport(options?)`, `getSummaryReport(options?)`, `getMetrics()`, `enableHeadlessCollection()`, and `disableHeadlessCollection()` for Playwright MCP and Chrome DevTools MCP.
-- **Dev-server HTTP endpoint**: Request `GET /__performance-panel/report` (with optional `?collectMs=<ms>&timeout=<ms>&reset=1&storyId=<id>&detail=summary|full`) on the running Storybook dev server to fetch a live report over Storybook's server channel. Cross-site browser requests (`Sec-Fetch-Site: cross-site`) receive `403`.
+- **Dev-server HTTP JSON bridge**: request `GET /__performance-panel/report` on the running Storybook dev server to fetch a live report over Storybook's server channel.
+  - **Query params**: `collectMs` (`0..5000`, default `0`), `timeout` (`100..10000`, default `2000`), `reset` (`1` or `true`), `storyId`, and `detail` (`summary` or `full`, default `full`).
+  - **Status codes**: `200` (report JSON), `403` (`Sec-Fetch-Site: cross-site` or `same-site` blocked; `same-origin`, `none`, and headerless CLI/MCP clients allowed), `404` (no monitored story active or `story-mismatch`), `409` (`story-changed` or `collection-reset`), `429` (concurrency cap of 8 in-flight requests), and `503` (channel unavailable, no preview connected, or timeout).
 
 ## View Mode Behavior
 
@@ -163,4 +170,21 @@ Each tracked element will appear individually in the Element Timing section of t
 
 > [!IMPORTANT]
 > The browser only generates timing entries for *eligible* elements. See the [Element Timing spec](https://w3c.github.io/paint-timing/#timing-eligible) for details. In practice this means plain `<img>`s, SVG `<image>`s, videos with a poster frame, elements with contentful `background-image`s, or text nodes. Custom elements themselves are not timing-eligible, and anything inside a shadow root is currently ignored. Make sure the attribute is on an element the browser can actually time.
+
+## Migrating from v1
+
+1. Upgrade to Storybook 11+ (`^11.0.0`) and Node 24+.
+2. React projects: switch `.storybook/main.ts` and `.storybook/preview.ts` imports from `@github-ui/storybook-addon-performance-panel` to `@github-ui/storybook-addon-performance-panel/react`. Non-React projects can switch from `@github-ui/storybook-addon-performance-panel/universal` to `@github-ui/storybook-addon-performance-panel` (`./universal` remains as a silent alias in v2).
+3. Replace hardcoded `'primer-performance-monitor/panel'` panel IDs with `'storybook-addon-performance-panel/panel'` (or import `PANEL_ID` / `ADDON_ID`).
+4. Remove imports from `@github-ui/storybook-addon-performance-panel/components` (`PerformanceProvider`, `ProfiledComponent`, `ReactProfilerWrapper`); use `@github-ui/storybook-addon-performance-panel/react` (`withReactProfiler`) instead.
+5. Update removed v1 metric names and drop removed placeholders:
+   - `droppedFrames` -> `inferredDroppedFrames`
+   - `paintTime` -> `pointerFrameInterval`
+   - `maxPaintTime` -> `maxPointerFrameInterval`
+   - `paintCount` -> `initialPaintMilestones`
+   - `paintJitter` -> `pointerFrameJitter`
+   - `domMutationsPerFrame` -> `domMutationsPerSecond`
+   - `scriptEvalTime` -> `scriptResourceLoadTime`
+   - `compositorLayers` -> `layerPromotionCandidates`
+   - Removed: `forcedReflowCount`, `eventListenerCount`, `observerCount`
 

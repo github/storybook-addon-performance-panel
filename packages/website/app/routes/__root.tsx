@@ -45,11 +45,13 @@ const NAV: NavSection[] = [
         to: '/docs/setup',
         children: [
           {label: 'Installation', hash: '#installation'},
+          {label: 'Non-React frameworks', hash: '#non-react-frameworks-default'},
           {label: 'React projects', hash: '#react-projects'},
-          {label: 'Other frameworks', hash: '#other-frameworks'},
           {label: 'Writing stories', hash: '#writing-stories'},
           {label: 'React profiling in production', hash: '#react-profiling-in-production'},
+          {label: 'Headless CI & MCP', hash: '#headless-ci-vitest-reporting-and-mcp-collection'},
           {label: 'Element timing', hash: '#element-timing'},
+          {label: 'Migrating from v1', hash: '#migrating-from-v1'},
         ],
       },
     ],
@@ -78,7 +80,6 @@ const NAV: NavSection[] = [
         children: [
           {label: 'Collection methods', hash: '#collection-methods'},
           {label: 'ElementTimingCollector', hash: '#elementtimingcollector'},
-          {label: 'ForcedReflowCollector', hash: '#forcedreflowcollector'},
           {label: 'FrameTimingCollector', hash: '#frametimingcollector'},
           {label: 'InputCollector', hash: '#inputcollector'},
           {label: 'LayoutShiftCollector', hash: '#layoutshiftcollector'},
@@ -107,7 +108,7 @@ const NAV: NavSection[] = [
           {label: 'Slow interactions', hash: '#slow-click-or-keyboard-response'},
           {label: 'Layout shifts', hash: '#layout-shifts'},
           {label: 'React re-renders', hash: '#react-re-render-issues'},
-          {label: 'Forced reflows', hash: '#forced-reflows'},
+          {label: 'Forced style and layout', hash: '#forced-style-and-layout'},
           {label: 'Memory issues', hash: '#memory-issues'},
           {label: 'Metric correlations', hash: '#metric-correlations'},
         ],
@@ -120,6 +121,10 @@ const NAV: NavSection[] = [
       {label: 'React Storybook', href: '/examples/react/'},
       {label: 'Universal Storybook', href: '/examples/universal/'},
     ],
+  },
+  {
+    section: 'Resources',
+    items: [{label: 'llms.txt', href: '/llms.txt'}],
   },
 ]
 
@@ -151,7 +156,8 @@ const PORTLESS_HREFS: Record<string, string> = {
 }
 
 function resolveHref(href: string, isLocal: boolean): string {
-  if (isLocal) return PORTLESS_HREFS[href] ?? href
+  const portlessHref = isLocal ? PORTLESS_HREFS[href] : undefined
+  if (portlessHref) return portlessHref
   const base = import.meta.env.BASE_URL
   return href.startsWith('/') && base !== '/' ? base.replace(/\/$/, '') + href : href
 }
@@ -396,6 +402,12 @@ export const Route = createRootRoute({
       {
         rel: 'icon',
         href: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">⚡</text></svg>',
+      },
+      {
+        rel: 'alternate',
+        type: 'text/plain',
+        title: 'LLMs.txt',
+        href: resolveHref('/llms.txt', false),
       },
     ],
   }),

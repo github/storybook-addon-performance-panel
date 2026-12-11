@@ -22,6 +22,8 @@ This directory contains modular metric collector classes used by the performance
 - **Optimal**: Uses the browser's native/standard API designed for this measurement
 - **Heuristic**: Uses indirect measurement techniques; accuracy may vary
 
+Buffered `PerformanceObserver` collectors (`LongAnimationFrameCollector`, `LayoutShiftCollector`, `ElementTimingCollector`, `InputCollector`, and `PaintCollector`) anchor their story epoch at collector construction time and observe with `buffered: true` on the first `start()` (and `buffered: false` when reopened) so mount-time entries are not lost before panel visibility arrives.
+
 ---
 
 ## FrameTimingCollector
@@ -225,6 +227,8 @@ this.#observer.observe({type: 'long-animation-frame', buffered: true})
 - Includes script attribution (which functions caused the long frame)
 - Shows render timing breakdown (renderStart, styleAndLayoutStart)
 - Essential for debugging INP issues and identifying slow interaction handlers
+- Per the W3C LoAF spec, Chromium dispatches `long-animation-frame` entries only to the top-level window. Inside Storybook's same-origin preview iframe, the collector observes `window.top.PerformanceObserver`, filters scripts to the preview window, and reports `loafSupported: false` in cross-origin iframes
+- Stale-entry filtering compares frame end time (`startTime + duration <= epoch`) so mount-time LoAFs are captured
 
 **Key differences from Long Tasks API:**
 | Aspect | Long Tasks | Long Animation Frames |
@@ -387,6 +391,7 @@ export function getMemoryMB(): number | null {
 **Why this approach:**
 - `performance.memory` is the only JavaScript API for heap introspection
 - Provides `usedJSHeapSize`, `totalJSHeapSize`, `jsHeapSizeLimit`
+- `sample()` updates heap usage on every snapshot while gating `gcPressure` updates behind a 200 ms minimum interval so polling frequency does not skew GC pressure
 
 **Limitations:**
 - Chrome-only (non-standard API)
@@ -473,6 +478,7 @@ this.#styleObserver = new MutationObserver(mutations => {
 - MutationObserver is the standard API for DOM change detection
 - No direct API for style recalculation tracking
 - Thrashing detection correlates style writes with frame timing
+- `getMetrics()` includes pending partial DOM mutation counts and elapsed duration before the 200 ms interval elapses
 
 **Limitations:**
 - Only detects inline style changes, not stylesheet modifications
