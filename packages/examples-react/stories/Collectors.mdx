@@ -62,8 +62,8 @@ The addon uses modular collector classes for metrics gathering. Each collector u
     </tr>
     <tr>
       <td><strong>PaintCollector</strong></td>
-      <td>Paint Timing API</td>
-      <td><strong>Optimal</strong></td>
+      <td>Paint + Resource Timing APIs, CSS scan</td>
+      <td>Mixed</td>
       <td>All</td>
     </tr>
     <tr>
@@ -73,20 +73,13 @@ The addon uses modular collector classes for metrics gathering. Each collector u
       <td>All</td>
     </tr>
     <tr>
-      <td><strong>ForcedReflowCollector</strong></td>
-      <td>Property getter instrumentation</td>
-      <td>Heuristic</td>
-      <td>All</td>
-    </tr>
-    <tr>
       <td><strong>ReactProfilerCollector</strong></td>
-      <td>React Profiler API</td>
+      <td>React Profiler API (<code>./react</code>)</td>
       <td><strong>Optimal</strong></td>
       <td>All</td>
     </tr>
   </tbody>
 </table>
-
 
 **Optimal** = Uses the browser's native/standard API designed for this measurement.
 **Heuristic** = Uses indirect measurement techniques; accuracy may vary.
@@ -97,22 +90,22 @@ The addon uses modular collector classes for metrics gathering. Each collector u
 
 Measures rendering smoothness using a `requestAnimationFrame` loop.
 
-**Metrics:** FPS, frame time, dropped frames, frame jitter, frame stability (%)
+**Metrics:** FPS, frame time, inferred drops, refresh estimate, frame jitter, frame stability (%)
 
-The RAF loop calculates delta time between frames. Dropped frames are those exceeding 2× the 16.67ms budget (33.34ms). Frame stability is a consistency percentage based on deviation from the target frame time.
+The RAF loop calculates delta time between consecutive frames and calibrates a refresh-rate-aware budget. Inferred drops exclude inactive iframe gaps, and frame stability measures consistency against the calibrated target.
 
 ---
 
 ## Input Responsiveness
 
-Uses the [Event Timing API](https://w3c.github.io/event-timing/) for accurate interaction measurement — the same API behind the INP Core Web Vital.
+Uses the [Event Timing API](https://w3c.github.io/event-timing/) for accurate interaction measurement, the same API behind the INP Core Web Vital.
 
-**Metrics:** INP (p98), input latency, processing time, presentation delay, FID, interaction details
+**Metrics:** INP (p98), input latency, `avgInputDelay`, `avgProcessingTime`, `avgPresentationDelay`, `pointerFrameInterval`, FID, interaction details
 
 Each interaction is broken down into three phases:
-- **Input delay** — time before event handlers start (main thread busy?)
-- **Processing time** — event handler execution duration
-- **Presentation delay** — time from handlers to next paint
+- **Input delay**: time before event handlers start (main thread busy)
+- **Processing time**: event handler execution duration
+- **Presentation delay**: time from handlers to next paint
 
 Click "Inspect" on any interaction to highlight and scroll to the target element.
 
@@ -132,9 +125,9 @@ TBT is calculated as the sum of `(duration - 50ms)` for all long tasks, matching
 
 Uses the [Long Animation Frames API](https://w3c.github.io/long-animation-frames/) (Chrome 123+) for detailed frame attribution.
 
-**Metrics:** LoAF count, blocking duration, P95 duration, script attribution
+**Metrics:** LoAF count, blocking duration, P95 duration, forced layout LoAFs, script attribution
 
-Unlike Long Tasks, LoAF provides **script attribution** — which functions in which files caused the slow frame. This is essential for debugging INP issues.
+Unlike Long Tasks, LoAF provides **script attribution** (which functions in which files caused the slow frame) and native `forcedStyleAndLayoutDuration` tracking without patching DOM prototypes.
 
 ---
 
@@ -142,7 +135,7 @@ Unlike Long Tasks, LoAF provides **script attribution** — which functions in w
 
 Uses the [Layout Instability API](https://w3c.github.io/layout-instability/) with session windowing per the Core Web Vitals specification.
 
-**Metrics:** CLS score, layout shift count, session tracking
+**Metrics:** CLS score, layout shift count, shift sources, session tracking
 
 CLS uses session windows: groups of shifts with &lt;1s gaps and &lt;5s total duration. The final CLS is the maximum session window value.
 
@@ -150,18 +143,18 @@ CLS uses session windows: groups of shifts with &lt;1s gaps and &lt;5s total dur
 
 ## React Profiler
 
-Uses the official [React Profiler API](https://react.dev/reference/react/Profiler) via a wrapper component.
+Uses the official [React Profiler API](https://react.dev/reference/react/Profiler) via the `withReactProfiler` decorator (included in `./react`).
 
 **Metrics:** Mount count/duration, slow updates (&gt;16ms), P95 duration, render cascades
 
-Render cascades (`nested-update` phase) indicate `setState` called during commit phase — typically in `useLayoutEffect`. These are synchronous re-renders and are expensive.
+Render cascades (`nested-update` phase) indicate `setState` called during the commit phase, typically in `useLayoutEffect`. These are synchronous re-renders and are expensive.
 
 ---
 
-## Memory & Resources
+## Memory &amp; Resources
 
-Uses `performance.memory` (Chrome only) for heap introspection, plus Paint Timing and Resource Timing APIs.
+Uses `performance.memory` (Chrome only) for heap introspection, plus Paint Timing, Resource Timing, and bounded CSS layer-promotion scans.
 
-**Metrics:** Heap usage, memory delta, GC pressure (MB/s), compositor layers, paint count, script eval time
+**Metrics:** Heap usage, memory delta, GC pressure (MB/s), initial paint milestones, script resource load time, layer-promotion candidates
 
-GC pressure is calculated as the allocation rate over a rolling window — sustained high values (&gt;1 MB/s) indicate memory-intensive operations.
+GC pressure is calculated as the allocation rate over a rolling window. Sustained high values (&gt;1 MB/s) indicate memory-intensive operations.

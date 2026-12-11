@@ -110,11 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        storybook-version: ['10.1.0', '10.6.7', '11.0.0-beta.3']
-        include:
-          # Storybook 10.1.0's react-vite peers on vite <=7 while the repo uses vite 8.
-          - storybook-version: '10.1.0'
-            npm-install-flags: --legacy-peer-deps
+        storybook-version: ['11.0.0', '11.0.5']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -128,7 +124,7 @@ jobs:
           npm pkg set 'dependencies.@storybook/html-vite=${{ matrix.storybook-version }}' 'dependencies.storybook=${{ matrix.storybook-version }}' -w @github-ui/examples-html
           npm pkg set 'dependencies.storybook=${{ matrix.storybook-version }}' -w @github-ui/storybook-config
           npm pkg set 'peerDependencies.@storybook/react=${{ matrix.storybook-version }}' 'peerDependencies.storybook=${{ matrix.storybook-version }}' -w @github-ui/storybook-addon-performance-panel
-      - run: npm install --package-lock=false ${{ matrix.npm-install-flags }}
+      - run: npm install --package-lock=false
       - name: Verify selected Storybook version
         env:
           STORYBOOK_VERSION: ${{ matrix.storybook-version }}

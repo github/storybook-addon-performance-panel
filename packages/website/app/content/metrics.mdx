@@ -13,9 +13,9 @@ All metrics are color-coded using [Web Vitals](https://web.dev/articles/vitals) 
 
 | Status | Meaning |
 |--------|---------|
-| 🟢 Green | Good — meets targets |
-| 🟡 Yellow | Needs improvement — may cause issues |
-| 🔴 Red | Poor — likely causing issues |
+| 🟢 Green | Good: meets targets |
+| 🟡 Yellow | Needs improvement: may cause issues |
+| 🔴 Red | Poor: likely causing issues |
 
 ## Key thresholds
 
@@ -45,8 +45,9 @@ Measures rendering smoothness using a `requestAnimationFrame` loop.
 | Metric | What it tells you |
 |--------|-------------------|
 | **FPS** | Frames per second. Target: 60. |
-| **Frame time** | Average ms per frame. Target: ≤16.67ms. |
-| **Dropped frames** | Frames exceeding 2× the expected frame time. |
+| **Frame time** | Average observed RAF interval against a refresh-rate-aware frame budget. |
+| **Inferred drops** | Missed refresh opportunities inferred from the calibrated frame budget (inactive iframe gaps excluded). |
+| **Refresh estimate** | Display refresh rate estimated from stable RAF intervals. |
 | **Frame jitter** | Sudden spikes in frame time vs. baseline. |
 | **Frame stability** | How consistent frame times are (percentage). |
 
@@ -68,10 +69,11 @@ Measures interaction latency using the [Event Timing API](https://w3c.github.io/
 
 | Metric | What it tells you |
 |--------|-------------------|
-| **INP** | Interaction to Next Paint — p98 of worst interactions. A Core Web Vital. |
+| **INP** | Interaction to Next Paint (p98 of worst interactions). A Core Web Vital. |
 | **Input latency** | Time from pointer event to next animation frame. |
-| **FID** | First Input Delay — latency of the very first interaction. |
-| **Paint time** | Rendering time via double-`requestAnimationFrame`. |
+| **FID** | First Input Delay: latency of the very first interaction. |
+| **Pointer frame interval** | Double-`requestAnimationFrame` interval scheduled after pointer moves (heuristic). |
+| **Phase averages** | `avgInputDelay`, `avgProcessingTime`, and `avgPresentationDelay` across observed interactions. |
 | **Last interaction** | Most recent interaction details. Click **Inspect** to highlight. |
 | **Slowest interaction** | Worst interaction recorded. Click **Inspect** to highlight. |
 
@@ -85,9 +87,9 @@ Each interaction includes a timing breakdown:
 [wait Xms] → [js Xms] → [paint Xms]
 ```
 
-- **Wait (input delay)** — time before JS starts processing. High values mean the main thread was blocked.
-- **JS (processing time)** — time in event handlers. High values mean expensive handler logic.
-- **Paint (presentation delay)** — time from handler completion to visual update. High values mean expensive rendering.
+- **Wait (`avgInputDelay`)**: time before JS starts processing. High values mean the main thread was blocked.
+- **JS (`avgProcessingTime`)**: time in event handlers. High values mean expensive handler logic.
+- **Paint (`avgPresentationDelay`)**: time from handler completion to visual update. High values mean expensive rendering.
 
 ---
 
@@ -108,7 +110,7 @@ Detects main thread blocking via the [Long Tasks API](https://w3c.github.io/long
 | **Long tasks** | Tasks blocking the main thread for &gt;50ms. |
 | **Total blocking time** | Sum of `(duration − 50ms)` for all long tasks. Matches Lighthouse TBT. |
 | **Thrashing** | Style writes followed by long frames (forced synchronous layout). |
-| **DOM churn** | Rate of DOM mutations per measurement period. |
+| **DOM churn** | Average DOM mutations normalized to a per-second rate (`domMutationsPerSecond`). |
 
 </div>
 
@@ -131,7 +133,8 @@ Detailed frame attribution via the [Long Animation Frames API](https://w3c.githu
 | **LoAF count** | Animation frames exceeding 50ms. |
 | **Blocking duration** | Total and longest blocking time from LoAFs. |
 | **P95 duration** | 95th percentile LoAF duration. |
-| **Script attribution** | Which scripts caused slow frames — source URL, function name, invoker type. |
+| **Forced layout LoAFs** | Long animation frames with native forced style/layout attribution. |
+| **Script attribution** | Which scripts caused slow frames: source URL, function name, and invoker type. |
 
 </div>
 
@@ -141,7 +144,7 @@ Detailed frame attribution via the [Long Animation Frames API](https://w3c.githu
 
 <div data-lead>
 
-Uses the [React Profiler API](https://react.dev/reference/react/Profiler). Only available with the default (React) entry — hidden when using `./universal`.
+Uses the [React Profiler API](https://react.dev/reference/react/Profiler). Available with the `./react` entry and hidden when using the default universal entry.
 
 </div>
 
@@ -153,7 +156,7 @@ Uses the [React Profiler API](https://react.dev/reference/react/Profiler). Only 
 |--------|-------------------|
 | **Mount count and duration** | How many times components mounted and how long each took. |
 | **Slow updates** | React updates exceeding the 16ms frame budget. |
-| **P95 duration** | 95th percentile update time — worst-case experience. |
+| **P95 duration** | 95th percentile update time (worst-case experience). |
 | **Render cascades** | `setState` during the commit phase (`useLayoutEffect`). Very expensive. |
 
 </div>
@@ -175,7 +178,8 @@ CLS measurement via the [Layout Instability API](https://wicg.github.io/layout-i
 | Metric | What it tells you |
 |--------|-------------------|
 | **CLS** | Cumulative Layout Shift score. A Core Web Vital. |
-| **Forced reflows** | Layout reads after style writes, forcing synchronous layout. |
+| **Shift sources** | Selectors and geometry for recent native layout-shift attribution. |
+| **Forced layout LoAFs** | Long animation frames with native forced style and layout duration (Chrome/Edge 123+). |
 | **Style writes** | Inline style mutations observed via `MutationObserver`. |
 
 </div>
@@ -186,7 +190,7 @@ CLS measurement via the [Layout Instability API](https://wicg.github.io/layout-i
 
 <div data-lead>
 
-JS heap introspection via `performance.memory`. **Chrome only.**
+JS heap introspection via `performance.memory` (**Chrome only**), plus Paint Timing, Resource Timing, and layer-promotion heuristics.
 
 </div>
 
@@ -198,8 +202,10 @@ JS heap introspection via `performance.memory`. **Chrome only.**
 |--------|-------------------|
 | **Heap usage** | Current JS heap size. |
 | **Memory delta** | Change from baseline since last reset. |
-| **GC pressure** | Allocation rate in MB/s. High = frequent garbage collection. |
-| **Compositor layers** | Elements promoted to GPU layers. |
+| **GC pressure** | Allocation rate in MB/s. High values indicate frequent garbage collection. |
+| **Initial paint milestones** | Document-level `first-paint` and `first-contentful-paint` entries from the Performance Timeline. |
+| **Script resource load time** | Cumulative loading duration derived from script Resource Timing entries (`scriptResourceLoadTime`). |
+| **Layer-promotion candidates** | Elements matching CSS layer-promotion heuristics (`layerPromotionCandidates`, not browser compositor layer count). |
 
 </div>
 

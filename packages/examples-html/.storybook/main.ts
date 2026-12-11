@@ -4,7 +4,7 @@ import type {StorybookConfig} from '@storybook/html-vite'
 const config: StorybookConfig = {
   stories: ['../stories/**/*.stories.ts'],
   framework: '@storybook/html-vite',
-  addons: ['@github-ui/storybook-addon-performance-panel/universal'],
+  addons: ['@github-ui/storybook-addon-performance-panel'],
   features: {
     ...SHARED_FEATURES,
   },

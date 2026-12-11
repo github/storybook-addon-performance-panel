@@ -4,16 +4,16 @@
  * This repo has two docs storybooks that demonstrate the performance panel addon:
  *
  * ## React docs (`packages/examples-react`)
- * - **Framework:** `@storybook/react-vite` — renders React components
- * - **Addon entry:** `@github-ui/storybook-addon-performance-panel` (default)
+ * - **Framework:** `@storybook/react-vite` (renders React components)
+ * - **Addon entry:** `@github-ui/storybook-addon-performance-panel/react`
  *   - Includes both the universal decorator (browser metrics) and the
  *     React.Profiler decorator (mount count, update duration, memoization)
  * - **Portless URL:** `http://examples-react.localhost:1355`
  * - **Stories:** `.stories.tsx` and `.mdx` files
  *
  * ## HTML docs (`packages/examples-html`)
- * - **Framework:** `@storybook/html-vite` — renders raw DOM nodes / Web Components
- * - **Addon entry:** `@github-ui/storybook-addon-performance-panel/universal`
+ * - **Framework:** `@storybook/html-vite` (renders raw DOM nodes / Web Components)
+ * - **Addon entry:** `@github-ui/storybook-addon-performance-panel` (default)
  *   - Universal-only: browser metrics without React.Profiler
  *   - The React Performance section is automatically hidden in the panel
  * - **Portless URL:** `http://examples-html.localhost:1355`
@@ -105,7 +105,7 @@ export function setupManagerTheme(
     addons.setConfig({
       title: 'Storybook Addon Performance Panel',
       theme: prefersDark ? githubDarkTheme : githubLightTheme,
-      selectedPanel: 'primer-performance-monitor/panel',
+      selectedPanel: 'storybook-addon-performance-panel/panel',
     })
   }
 

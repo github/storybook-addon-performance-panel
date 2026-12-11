@@ -6,22 +6,43 @@ A [Storybook](https://storybook.js.org) addon that provides real-time performanc
 
 ## Quick Start
 
-### React projects
+Requires Storybook 11+ (`^11.0.0`) and Node 22.12+.
 
-Add the addon to your Storybook configuration:
+### Non-React projects (default: HTML, Vue, Svelte, Web Components, etc.)
+
+The default entry has no React dependency and collects all browser-level metrics (frame timing, CLS, INP, LoAF, memory, etc.). The React Performance section is hidden automatically in the panel.
 
 ```ts
 // .storybook/main.ts
 const config = {
-  addons: [
-    '@github-ui/storybook-addon-performance-panel',
-  ],
+  addons: ['@github-ui/storybook-addon-performance-panel'],
 }
 ```
 
 ```ts
 // .storybook/preview.ts
 import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel'
+import {definePreview} from '@storybook/html-vite'
+
+export default definePreview({
+  addons: [addonPerformancePanel()],
+})
+```
+
+### React projects
+
+Use the `./react` subpath to include React Profiler metrics alongside browser metrics:
+
+```ts
+// .storybook/main.ts
+const config = {
+  addons: ['@github-ui/storybook-addon-performance-panel/react'],
+}
+```
+
+```ts
+// .storybook/preview.ts
+import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel/react'
 import {definePreview} from '@storybook/react-vite'
 
 export default definePreview({
@@ -29,22 +50,18 @@ export default definePreview({
 })
 ```
 
-### Non-React projects (HTML, Vue, Svelte, Web Components, etc.)
-
-Use the `./universal` subpath — no React dependency:
-
-```ts
-// .storybook/main.ts
-const config = {
-  addons: [
-    '@github-ui/storybook-addon-performance-panel/universal',
-  ],
-}
-```
-
-The universal entry collects all browser-level metrics (frame timing, CLS, INP, etc.) but omits React Profiler metrics. The React Performance section is automatically hidden in the panel.
+> Note: `@github-ui/storybook-addon-performance-panel/universal` remains in v2 as a deprecated alias to the default entry.
 
 The performance panel appears as a "⚡ Performance" tab at the bottom of Storybook.
+
+## Headless CI, Vitest Reporting & MCP / AI Agent Collection
+
+Performance data can be collected without opening the manager panel for CI, Vitest runs, and MCP/AI agents:
+
+- **Test helpers (`@github-ui/storybook-addon-performance-panel/test`)**: Use `enableHeadlessCollection`, `disableHeadlessCollection`, `getStoryMetrics`, `getStoryPerformanceReport`, and `evaluatePerformanceReport` in story tests.
+- **Storybook 11 `afterEach` reporting**: When headless collection or `parameters: { performancePanel: { report: true } }` is enabled, the addon attaches a structured v2 `PerformanceReport` via `context.reporting.addReport({ type: 'performance', version: 2, result, status })` (captured in `@storybook/addon-vitest` `task.meta.reports`). Set `parameters: { performancePanel: { failOnError: true } }` to fail stories on error-threshold findings so CI and `@storybook/addon-mcp` `test-run` surface regressions.
+- **Browser bridge**: `window.__STORYBOOK_PERFORMANCE__` exposes `getReport()`, `getMetrics()`, `enableHeadlessCollection()`, and `disableHeadlessCollection()` for Playwright MCP and Chrome DevTools MCP.
+- **Dev-server HTTP endpoint**: Query `GET /__performance-panel/report` (with optional `?collectMs=<ms>&timeout=<ms>`) on the running Storybook dev server to fetch a live performance report over Storybook's server channel.
 
 ## Project Structure
 
@@ -52,7 +69,7 @@ This is an npm workspaces monorepo:
 
 | Package | Description |
 |---------|-------------|
-| [packages/storybook-addon-performance-panel](./packages/storybook-addon-performance-panel) | The addon — collectors, panel UI, and types |
+| [packages/storybook-addon-performance-panel](./packages/storybook-addon-performance-panel) | The addon: collectors, panel UI, and types |
 | [packages/examples-react](./packages/examples-react) | React docs storybook (`@storybook/react-vite`) |
 | [packages/examples-html](./packages/examples-html) | HTML docs storybook (`@storybook/html-vite`) |
 | [packages/storybook-config](./packages/storybook-config) | Shared storybook config (theming, features, Vite helpers) |

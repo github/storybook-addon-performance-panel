@@ -1,22 +1,24 @@
 # Getting started
 
+Requires Storybook 11+ (`^11.0.0`) and Node 22.12+.
+
 ## Installation
 
 ```bash
 npm install @github-ui/storybook-addon-performance-panel
 ```
 
-## React projects
+## Non-React frameworks (default)
 
-Register the addon in [`main.ts`](https://storybook.js.org/docs/configure) and compose the decorator in [`preview.ts`](https://storybook.js.org/docs/writing-stories/decorators).
+The default entry works with HTML, Vue, Svelte, Web Components, or any non-React framework with no React dependency. It collects all browser-level metrics and hides the React Performance section.
 
 ```ts
 // .storybook/main.ts
-import type { StorybookConfig } from '@storybook/react-vite'
+import type { StorybookConfig } from '@storybook/html-vite'
 
 const config: StorybookConfig = {
-  stories: ['../src/**/*.stories.@(ts|tsx)'],
-  framework: '@storybook/react-vite',
+  stories: ['../src/**/*.stories.ts'],
+  framework: '@storybook/html-vite',
   addons: ['@github-ui/storybook-addon-performance-panel'],
 }
 
@@ -26,7 +28,7 @@ export default config
 ```ts
 // .storybook/preview.ts
 import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel'
-import { definePreview } from '@storybook/react-vite'
+import { definePreview } from '@storybook/html-vite'
 
 const preview = definePreview({
   addons: [addonPerformancePanel()],
@@ -35,18 +37,20 @@ const preview = definePreview({
 export default preview
 ```
 
-## Other frameworks
+> Note: `@github-ui/storybook-addon-performance-panel/universal` remains in v2 as a deprecated alias to the default entry.
 
-Use the `./universal` subpath for HTML, Vue, Svelte, Web Components, or any non-React framework. It collects all browser-level metrics and hides the React Performance section.
+## React projects
+
+Use the `./react` subpath to include React Profiler metrics alongside browser metrics. Register the addon in [`main.ts`](https://storybook.js.org/docs/configure) and compose the decorator in [`preview.ts`](https://storybook.js.org/docs/writing-stories/decorators).
 
 ```ts
 // .storybook/main.ts
-import type { StorybookConfig } from '@storybook/html-vite'
+import type { StorybookConfig } from '@storybook/react-vite'
 
 const config: StorybookConfig = {
   stories: ['../src/**/*.stories.@(ts|tsx)'],
-  framework: '@storybook/html-vite',
-  addons: ['@github-ui/storybook-addon-performance-panel/universal'],
+  framework: '@storybook/react-vite',
+  addons: ['@github-ui/storybook-addon-performance-panel/react'],
 }
 
 export default config
@@ -54,8 +58,8 @@ export default config
 
 ```ts
 // .storybook/preview.ts
-import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel/universal'
-import { definePreview } from '@storybook/html-vite'
+import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel/react'
+import { definePreview } from '@storybook/react-vite'
 
 const preview = definePreview({
   addons: [addonPerformancePanel()],
@@ -66,7 +70,7 @@ export default preview
 
 ## Writing stories
 
-The performance decorator wraps every story automatically — no changes needed to your [stories](https://storybook.js.org/docs/writing-stories). Here's an example using the [CSF factory API](https://storybook.js.org/docs/api/csf):
+The performance decorator wraps every story automatically without changing your [stories](https://storybook.js.org/docs/writing-stories). Here is an example using the [CSF factory API](https://storybook.js.org/docs/api/csf):
 
 ```tsx
 // Button.stories.tsx
@@ -104,6 +108,49 @@ const config: StorybookConfig = {
 }
 ```
 
+## Headless CI, Vitest reporting, and MCP collection
+
+You can collect structured metrics and performance reports without opening the manager UI.
+
+### Test helpers (`@github-ui/storybook-addon-performance-panel/test`)
+
+```ts
+import {
+  disableHeadlessCollection,
+  enableHeadlessCollection,
+  evaluatePerformanceReport,
+  getStoryMetrics,
+  getStoryPerformanceReport,
+} from '@github-ui/storybook-addon-performance-panel/test'
+```
+
+Enable headless collection in test setup, read live metrics with `getStoryMetrics()`, build a v2 report with `getStoryPerformanceReport()`, or evaluate threshold findings with `evaluatePerformanceReport()`.
+
+### Storybook 11 `afterEach` reporting and Vitest
+
+When headless collection is active or a story enables reporting via parameters, the addon attaches a structured v2 `PerformanceReport` during Storybook 11's `afterEach` hook via `context.reporting.addReport({ type: 'performance', version: 2, result, status })`. `@storybook/addon-vitest` stores these reports in `task.meta.reports`.
+
+```ts
+export const HeavyList = meta.story({
+  parameters: {
+    performancePanel: {
+      report: true,
+      failOnError: true,
+    },
+  },
+})
+```
+
+Setting `failOnError: true` throws on error-threshold findings so CI pipelines and `@storybook/addon-mcp` `test-run` surface performance regressions automatically.
+
+### Browser bridge for Playwright MCP and Chrome DevTools MCP
+
+The preview iframe exposes `window.__STORYBOOK_PERFORMANCE__` with `getReport()`, `getMetrics()`, `enableHeadlessCollection()`, and `disableHeadlessCollection()`.
+
+### Dev-server HTTP endpoint for live MCP / agent tooling
+
+Request `GET /__performance-panel/report` (with optional `?collectMs=<ms>&timeout=<ms>`) against the running Storybook dev server to fetch a live performance report over Storybook's server channel.
+
 ## Element timing
 
 Track specific elements by adding the `elementtiming` attribute:
@@ -117,5 +164,5 @@ Each tracked element appears in the **Element Timing** panel section with its re
 
 ## View mode behavior
 
-- **Story (Canvas) view** — full performance metrics are collected and displayed.
-- **Docs view** — a message explains that metrics are optimized for Canvas view. Docs mode renders stories in iframes, which affects timing accuracy.
+- **Story (Canvas) view**: full performance metrics are collected and displayed.
+- **Docs view**: a message explains that metrics are optimized for Canvas view. Docs mode renders stories in iframes, which affects timing accuracy.

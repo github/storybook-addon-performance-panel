@@ -6,22 +6,21 @@ The addon uses modular collector classes for metrics gathering. Each collector i
 
 Each collector uses one of two approaches:
 
-- **Direct measurement** — reads from a browser API that was designed specifically for the metric being measured. These produce definitive numbers. Examples: Event Timing API for INP, Layout Instability API for CLS, `performance.memory` for heap size.
-- **Indirect measurement** — infers metrics from general-purpose APIs when no dedicated API exists. These are useful approximations, but accuracy can vary. Examples: `requestAnimationFrame` deltas for FPS, `MutationObserver` for style write detection, property getter patching for forced reflow detection.
+- **Direct measurement**: reads from a browser API designed specifically for the metric being measured. Examples: Event Timing API for INP, Layout Instability API for CLS, Long Animation Frames API for forced style/layout attribution, `performance.memory` for heap size.
+- **Indirect measurement**: infers metrics from general-purpose APIs when no dedicated API exists. Examples: `requestAnimationFrame` deltas for FPS, `MutationObserver` for style write detection, CSS scans for layer-promotion candidates.
 
 ## Overview
 
 | Collector | Browser API | Method |
 |-----------|-------------|--------|
 | `ElementTimingCollector` | Element Timing API | Direct |
-| `ForcedReflowCollector` | Property getter patching | Indirect |
 | `FrameTimingCollector` | `requestAnimationFrame` loop | Indirect |
 | `InputCollector` | Event Timing API | Direct |
 | `LayoutShiftCollector` | Layout Instability API | Direct |
 | `LongAnimationFrameCollector` | Long Animation Frames API | Direct |
 | `MainThreadCollector` | Long Tasks API | Direct |
 | `MemoryCollector` | `performance.memory` | Direct |
-| `PaintCollector` | Paint Timing API | Direct |
+| `PaintCollector` | Paint Timing + Resource Timing APIs, CSS scan | Mixed |
 | `ReactProfilerCollector` | React Profiler API | Direct |
 | `StyleMutationCollector` | `MutationObserver` | Indirect |
 
@@ -41,39 +40,26 @@ Works like LCP but for elements you choose. Useful for measuring when hero image
 
 ---
 
-## ForcedReflowCollector
-
-Patches `HTMLElement.prototype` property getters to detect layout property reads that occur after style writes.
-
-**Tracked properties:** `offsetTop`, `offsetLeft`, `offsetWidth`, `offsetHeight`, `scrollTop`, `scrollLeft`, `scrollWidth`, `scrollHeight`, `clientTop`, `clientLeft`, `clientWidth`, `clientHeight`
-
-Detection is gated by a `layoutDirty` flag set by the `StyleMutationCollector`.
-
-**Limitations:** Detects only JavaScript-triggered reflows. May produce false positives if layout was already computed before the style write.
-
----
-
 ## FrameTimingCollector
 
 Measures frame-level timing using a `requestAnimationFrame` loop. No dedicated browser API exists for frame-by-frame metrics, so RAF timestamp deltas are the standard approach.
 
 ```ts
-const now = performance.now()
-const delta = now - lastTime
-lastTime = now
+const delta = timestamp - lastTime
+lastTime = timestamp
 processFrame(delta)
 requestAnimationFrame(measure)
 ```
 
-**Produces:** `frameTimes[]`, `maxFrameTime`, `droppedFrames`, `frameJitter`, `frameStability`
+**Produces:** `frameTimes[]`, `maxFrameTime`, `estimatedRefreshRate`, `frameBudget`, `inferredDroppedFrames`, `frameJitter`, `frameStability`
 
-**Limitations:** Cannot detect frames where RAF was not called. Background tabs may throttle RAF callbacks.
+**Limitations:** Cannot detect frames where RAF was not called. Inactive iframe gaps are excluded and trigger recalibration.
 
 ---
 
 ## InputCollector
 
-Uses the [Event Timing API](https://w3c.github.io/event-timing/) — the W3C standard for interaction latency measurement.
+Uses the [Event Timing API](https://w3c.github.io/event-timing/), the W3C standard for interaction latency measurement.
 
 ```ts
 observer.observe({ type: 'event', buffered: true, durationThreshold: 16 })
@@ -90,7 +76,7 @@ Each event entry provides:
 | `interactionId` | Groups events from the same logical interaction |
 | `targetSelector` | CSS selector for the target element |
 
-INP is calculated as the p98 of worst interactions, matching the [Web Vitals definition](https://web.dev/articles/inp).
+INP is calculated as the p98 of worst interactions, matching the [Web Vitals definition](https://web.dev/articles/inp). The collector also computes `avgInputDelay`, `avgProcessingTime`, `avgPresentationDelay`, and a double-RAF `pointerFrameInterval` heuristic for pointer movement.
 
 **Browser support:** Chrome 96+, Edge 96+, Firefox 144+. Not available in Safari.
 
@@ -113,18 +99,18 @@ CLS equals the maximum session window value (not the sum across all sessions), m
 
 ## LongAnimationFrameCollector
 
-Uses the [Long Animation Frames API](https://w3c.github.io/long-animation-frames/) for detailed frame attribution — more granular than Long Tasks.
+Uses the [Long Animation Frames API](https://w3c.github.io/long-animation-frames/) for detailed frame attribution, providing more granularity than Long Tasks.
 
 ```ts
 observer.observe({ type: 'long-animation-frame', buffered: true })
 ```
 
-Includes full script attribution: source URL, function name, and invoker type. Essential for diagnosing INP issues.
+Includes full script attribution (source URL, function name, invoker type) and native `forcedStyleAndLayoutDuration` tracking for forced style and layout detection without patching DOM prototypes. Essential for diagnosing INP issues.
 
 | Aspect | Long Tasks | Long Animation Frames |
 |--------|------------|----------------------|
 | Scope | Any main thread work | Animation frame callbacks |
-| Attribution | None | Full script attribution |
+| Attribution | None | Full script and forced layout attribution |
 | Timing breakdown | Duration only | Render, style, and layout phases |
 
 **Browser support:** Chrome 123+, Edge 123+. Not available in Firefox or Safari.
@@ -148,7 +134,7 @@ The 50ms threshold follows the RAIL model and aligns with the Lighthouse TBT cal
 
 ## MemoryCollector
 
-Uses `performance.memory` — the only JavaScript API for JS heap introspection.
+Uses `performance.memory`, the only JavaScript API for JS heap introspection.
 
 **Produces:** `baselineMemoryMB`, `peakMemoryMB`, `lastMemoryMB`, `gcPressure` (allocation rate in MB/s)
 
@@ -158,30 +144,30 @@ Uses `performance.memory` — the only JavaScript API for JS heap introspection.
 
 ## PaintCollector
 
-Combines the Paint Timing API for paint events and Resource Timing for script evaluation metrics. Compositor layer detection uses an indirect technique based on computed styles (`will-change`, `transform`).
+Combines the Paint Timing API for document initial paint milestones (`initialPaintMilestones`) and Resource Timing for script loading time (`scriptResourceLoadTime`). Layer-promotion candidate detection (`layerPromotionCandidates`) uses a bounded idle-callback CSS scan (`will-change`, 3D `transform`) and does not measure actual browser compositor layers.
 
-**Browser support:** All modern browsers support paint timing. Compositor layer detection is a Chrome-only approximation.
+**Browser support:** All modern browsers support paint timing and CSS layer-promotion scans.
 
 ---
 
 ## ReactProfilerCollector
 
-Uses the [React Profiler API](https://react.dev/reference/react/Profiler) via a `<Profiler>` wrapper component.
+Uses the [React Profiler API](https://react.dev/reference/react/Profiler) via the `withReactProfiler` decorator.
 
 Detects three phases:
-- **mount** — initial renders
-- **update** — re-renders after mount
-- **nested-update** — `setState` during the commit phase (render cascades — very expensive)
+- **mount**: initial renders
+- **update**: re-renders after mount
+- **nested-update**: `setState` during the commit phase (render cascades, which are very expensive)
 
-**Availability:** Only included with the default React addon entry. Omitted when using `./universal`.
+**Availability:** Included with the `./react` addon entry. Omitted when using the default universal entry.
 
 ---
 
 ## StyleMutationCollector
 
-Uses `MutationObserver` to track inline style attribute changes and CSS variable mutations.
+Uses `MutationObserver` scoped to the active story root to track inline style attribute changes, CSS variable mutations, and DOM churn (`domMutationsPerSecond`).
 
-**Produces:** `styleWrites`, `cssVarChanges`, `domMutationFrames[]`, `thrashingScore`
+**Produces:** `styleWrites`, `cssVarChanges`, `domMutationsPerSecond`, `thrashingScore`
 
 **Limitations:** Detects only inline style changes. Does not observe stylesheet modifications or CSSOM manipulations.
 
@@ -202,7 +188,7 @@ export interface MetricCollector<T> {
 
 1. Create a new file in `collectors/`
 2. Define a metrics interface for the data you want to collect
-3. Add threshold constants to `constants.ts`
-4. Integrate the collector in `performance-decorator.tsx`
-5. Add the metrics type to `PerformanceMetrics` in `performance-types.ts`
+3. Add threshold constants to `core/performance-types.ts`
+4. Integrate the collector in `core/preview-core.ts` (`PerformanceMonitorCore`)
+5. Add the metrics type to `PerformanceMetrics` in `core/performance-types.ts`
 6. Add a UI section in `performance-panel.tsx`

@@ -80,7 +80,7 @@ Start by scanning these key indicators:
 
 ### 🎢 Janky Scrolling / Animations
 
-**Symptoms:** FPS drops below 55, high frame time, dropped frames increasing
+**Symptoms:** FPS drops below 55, high frame time, inferred drops increasing
 
 **Fixes:**
 - Use `transform` and `opacity` for animations (GPU-accelerated)
@@ -147,12 +147,12 @@ Start by scanning these key indicators:
 - Split contexts to reduce subscriber scope
 - Move state closer to where it's used
 
-### 🔥 Forced Reflows
+### 🔥 Forced Style &amp; Layout
 
-**Symptoms:** Forced reflows &gt;0, thrashing score increasing, FPS drops
+**Symptoms:** Forced layout LoAFs &gt;0, forced style/layout duration on worst LoAF, thrashing score increasing, FPS drops
 
 ```javascript
-// ❌ BAD: Causes forced reflow
+// ❌ BAD: Causes forced layout recalculation
 element.style.width = '100px'
 const height = element.offsetHeight  // Forces layout!
 
@@ -190,7 +190,7 @@ element.style.width = '100px'        // Write after
     </tr>
     <tr>
       <td>Low FPS + High Style Writes</td>
-      <td>Thrashing, Forced Reflows</td>
+      <td>Thrashing, Forced Layout LoAFs</td>
       <td>Layout thrashing</td>
     </tr>
     <tr>

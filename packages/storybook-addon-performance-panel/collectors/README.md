@@ -71,14 +71,14 @@ This directory contains modular metric collector classes used by the performance
 
 ### Metrics
 - `inpMs` - Interaction to Next Paint (p98 of worst interactions)
-- `avgInputDelay` - Time before event handlers start
-- `avgProcessingTime` - Event handler execution duration
-- `avgPresentationDelay` - Time from handlers to next paint
+- `avgInputDelay` - Average time before event handlers start
+- `avgProcessingTime` - Average event handler execution duration
+- `avgPresentationDelay` - Average time from handlers to next paint
 - `interactionCount` - Total discrete interactions tracked
 - `inputLatencies[]` - Pointer move latencies (hover responsiveness)
-- `paintTimes[]` - Internal name for double-RAF pointer frame intervals
-- `inputJitter` / `paintJitter` - Input and pointer frame interval spike counts
-- `firstInputDelay` - First Input Delay (FID) - latency of first interaction
+- `pointerFrameInterval` / `maxPointerFrameInterval` - Double-RAF pointer frame interval heuristic
+- `inputJitter` - Input latency spike count
+- `firstInputDelay` - First Input Delay (FID): latency of first interaction
 - `firstInputType` - Event type of first input (click, keydown, etc.)
 - `slowestInteraction` - Details about worst interaction for debugging:
   - `duration` - Total duration (ms)
@@ -195,7 +195,6 @@ this.#observer.observe({type: 'longtask'})
 - `p95LoafDuration` - 95th percentile LoAF duration
 - `loafsWithScripts` - Count of LoAFs with script attribution
 - `loafsWithForcedStyleAndLayout` - Count of LoAFs with native forced style/layout attribution
-- `forcedReflowCount` - Deprecated unsupported compatibility field; always `0`
 - `lastLoaf` - Details of most recent LoAF (for real-time debugging)
 - `worstLoaf` - Details of longest LoAF (for debugging)
   - `duration`, `blockingDuration`, `renderStart`, `styleAndLayoutStart`
@@ -404,17 +403,17 @@ export function getMemoryMB(): number | null {
 **File:** [paint-collector.ts](./paint-collector.ts)
 
 ### Metrics
-- `paintCount` - Internal name for document-level initial paint milestones available from the current document's Performance Timeline; exposed publicly as `initialPaintMilestones`
-- `scriptEvalTime` - Internal name for derived script resource loading time; exposed as `scriptResourceLoadTime`
-- `compositorLayers` - Internal heuristic count; exposed as `layerPromotionCandidates`
+- `initialPaintMilestones` - Document-level initial paint milestones available from the current document's Performance Timeline (`first-paint`, `first-contentful-paint`)
+- `scriptResourceLoadTime` - Cumulative loading duration derived from script Resource Timing entries
+- `layerPromotionCandidates` - Heuristic count of elements matching CSS layer-promotion properties (`will-change`, 3D `transform`)
 
 ### Collection Method: Paint Timing API + Resource Timing
-**Type:** Optimal ✅ (for paint/resource), Heuristic (for layers)
+**Type:** Optimal ✅ (for paint/resource), Heuristic (for layer-promotion candidates)
 
 ```typescript
 // Paint events
 this.#paintObserver = new PerformanceObserver(list => {
-  this.#paintCount += list.getEntries().length
+  this.#initialPaintMilestones += list.getEntries().length
 })
 this.#paintObserver.observe({type: 'paint', buffered: true})
 
@@ -422,7 +421,7 @@ this.#paintObserver.observe({type: 'paint', buffered: true})
 this.#resourceObserver = new PerformanceObserver(list => {
   for (const entry of list.getEntries()) {
     if (entry.initiatorType === 'script') {
-      this.#scriptEvalTime += entry.responseEnd - entry.fetchStart
+      this.#scriptResourceLoadTime += entry.responseEnd - entry.fetchStart
     }
   }
 })
@@ -432,8 +431,8 @@ this.#resourceObserver = new PerformanceObserver(list => {
 ```typescript
 // Checks computed styles for layer-promoting properties
 const style = getComputedStyle(el)
-if (style.willChange !== 'auto') layerCount++
-if (style.transform?.startsWith('matrix3d')) layerCount++
+if (style.willChange !== 'auto') candidateCount++
+if (style.transform?.startsWith('matrix3d')) candidateCount++
 ```
 
 **Why this approach:**
@@ -540,9 +539,9 @@ To add a new collector:
 1. Create a new file in `collectors/` implementing `MetricCollector<T>`
 2. Define your metrics interface
 3. Implement `start()`, `stop()`, `reset()`, and `getMetrics()`
-4. Add constants to `constants.ts` if needed
-5. Integrate in `performance-decorator.tsx`
-6. Add metrics to `PerformanceMetrics` in `performance-types.ts`
+4. Add constants to `core/performance-types.ts` if needed
+5. Integrate in `core/preview-core.ts` (`PerformanceMonitorCore`)
+6. Add metrics to `PerformanceMetrics` in `core/performance-types.ts`
 7. Update the panel UI in `performance-panel.tsx`
 8. Document the collection method and accuracy in this file
 

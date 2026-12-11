@@ -4,17 +4,52 @@ import {Meta} from '@storybook/addon-docs/blocks'
 
 # Setup Guide
 
+Requires Storybook 11+ (`^11.0.0`) and Node 22.12+.
+
 ## Installation
 
 ```bash
 npm install @github-ui/storybook-addon-performance-panel
 ```
 
+## Non-React Projects (Default)
+
+The default entry works with HTML, Vue, Svelte, Web Components, and other frameworks with no React dependency. It collects all browser-level metrics and hides the React Performance section automatically.
+
+```ts
+// .storybook/main.ts
+import type {StorybookConfig} from '@storybook/html-vite'
+
+const config: StorybookConfig = {
+  stories: ['../src/**/*.stories.ts'],
+  framework: '@storybook/html-vite',
+  addons: ['@github-ui/storybook-addon-performance-panel'],
+}
+
+export default config
+```
+
+```ts
+// .storybook/preview.ts
+import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel'
+import {definePreview} from '@storybook/html-vite'
+
+const preview = definePreview({
+  addons: [addonPerformancePanel()],
+})
+
+export default preview
+```
+
+> Note: `@github-ui/storybook-addon-performance-panel/universal` remains in v2 as a deprecated alias to the default entry.
+
 ## React Projects
+
+Use the `./react` subpath to include React Profiler metrics alongside browser metrics.
 
 ### 1. Register the addon (main.ts)
 
-Add the addon to your Storybook `addons` array. This registers the panel UI in the manager.
+Add the `./react` entry to your Storybook `addons` array. This registers the panel UI and applies both universal and React Profiler decorators.
 
 ```ts
 // .storybook/main.ts
@@ -23,7 +58,7 @@ import type {StorybookConfig} from '@storybook/react-vite'
 const config: StorybookConfig = {
   stories: ['../src/**/*.stories.@(ts|tsx)'],
   framework: '@storybook/react-vite',
-  addons: ['@github-ui/storybook-addon-performance-panel'],
+  addons: ['@github-ui/storybook-addon-performance-panel/react'],
 }
 
 export default config
@@ -31,11 +66,11 @@ export default config
 
 ### 2. Compose in preview (preview.ts)
 
-Use `definePreview` to compose the addon's preview annotations (decorator). This enables the CSF factory API (`preview.meta()`, `meta.story()`):
+Use `definePreview` to compose the addon's preview annotations. This enables the CSF factory API (`preview.meta()`, `meta.story()`):
 
 ```ts
 // .storybook/preview.ts
-import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel'
+import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel/react'
 import {definePreview} from '@storybook/react-vite'
 
 const preview = definePreview({
@@ -82,7 +117,32 @@ const config: StorybookConfig = {
 }
 ```
 
-This uses the profiling build of React DOM which includes Profiler API support but with minimal overhead.
+This uses the profiling build of React DOM which includes Profiler API support with minimal overhead.
+
+## Headless CI, Vitest Reporting, and MCP Collection
+
+Collect structured performance metrics and reports without opening the manager UI:
+
+### Test helpers (`@github-ui/storybook-addon-performance-panel/test`)
+
+```ts
+import {
+  disableHeadlessCollection,
+  enableHeadlessCollection,
+  evaluatePerformanceReport,
+  getStoryMetrics,
+  getStoryPerformanceReport,
+} from '@github-ui/storybook-addon-performance-panel/test'
+```
+
+### Storybook 11 `afterEach` reporting and Vitest
+
+When headless collection or `parameters: { performancePanel: { report: true } }` is enabled, the addon attaches a structured v2 `PerformanceReport` during Storybook 11's `afterEach` hook via `context.reporting.addReport({ type: 'performance', version: 2, result, status })` (captured in `@storybook/addon-vitest` `task.meta.reports`). Set `parameters: { performancePanel: { report: true, failOnError: true } }` to throw on error-threshold findings so CI and `@storybook/addon-mcp` `test-run` surface regressions.
+
+### Browser bridge and dev-server endpoint
+
+- **Browser bridge**: `window.__STORYBOOK_PERFORMANCE__` exposes `getReport()`, `getMetrics()`, `enableHeadlessCollection()`, and `disableHeadlessCollection()` for Playwright MCP and Chrome DevTools MCP.
+- **Dev-server HTTP endpoint**: Request `GET /__performance-panel/report` (with optional `?collectMs=<ms>&timeout=<ms>`) on the running Storybook dev server to fetch a live report over Storybook's server channel.
 
 ## View Mode Behavior
 
@@ -101,5 +161,5 @@ To track specific elements with the Element Timing collector, add the `elementti
 Each tracked element will appear individually in the Element Timing section of the panel with its render time.
 
 > [!IMPORTANT]
-> The browser only generates timing entries for *eligible* elements – see the [Element Timing spec](https://w3c.github.io/paint-timing/#timing-eligible) for details. In practice this means plain `<img>`s, SVG `<image>`s, videos with a poster frame, elements with contentful `background-image`s, or text nodes. Custom elements themselves are not timing‑eligible, and anything inside a shadow root is currently ignored. Make sure the attribute is on an element the browser can actually time.
+> The browser only generates timing entries for *eligible* elements. See the [Element Timing spec](https://w3c.github.io/paint-timing/#timing-eligible) for details. In practice this means plain `<img>`s, SVG `<image>`s, videos with a poster frame, elements with contentful `background-image`s, or text nodes. Custom elements themselves are not timing-eligible, and anything inside a shadow root is currently ignored. Make sure the attribute is on an element the browser can actually time.
 
