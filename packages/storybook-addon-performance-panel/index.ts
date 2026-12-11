@@ -6,6 +6,8 @@ const start = () => definePreviewAddon(addonAnnotations)
 export default start
 
 // Public API for manual per-story usage (framework-agnostic)
+export type {PerformanceFinding, PerformanceReport, PerformanceReportMetrics} from './core/performance-report'
+export {evaluatePerformanceReport, formatPerformanceFindings} from './core/performance-report'
 export type {
   AttributionRect,
   ElementTimingAttribution,
@@ -24,4 +26,5 @@ export type {
   ScriptResourceAttribution,
 } from './core/performance-types'
 export {ADDON_ID, PANEL_ID, PERFORMANCE_METRIC_METADATA} from './core/performance-types'
+export type {StorybookPerformanceBridge, StoryMetricsSnapshot} from './core/preview-core'
 export {withPerformanceMonitor} from './decorators/universal'

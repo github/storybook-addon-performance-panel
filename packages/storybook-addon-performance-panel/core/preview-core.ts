@@ -14,15 +14,16 @@
  * - Container DOM observation for element counting
  *
  * @module preview-core
- * @see {@link ./performance-decorator.tsx} - React-specific decorator (uses this core)
- * @see {@link ./performance-decorator-universal.ts} - Universal decorator (uses this core)
+ * @see {@link ../decorators/react.tsx} - React-specific decorator (uses this core)
+ * @see {@link ../decorators/universal.ts} - Universal decorator (uses this core)
  */
 
 import {addons} from 'storybook/preview-api'
 
 import {CollectorManager} from '../collectors/collector-manager'
 import type {OverheadTelemetry} from './overhead-telemetry'
-import {PERF_EVENTS} from './performance-types'
+import {evaluatePerformanceReport, type PerformanceReport} from './performance-report'
+import {PERF_EVENTS, type PerformanceMetrics, type ReactMetrics} from './performance-types'
 
 // ============================================================================
 // Timing Constants
@@ -33,6 +34,70 @@ const UPDATE_INTERVAL_MS = 250
 
 /** How often to sample sparkline data points (ms) */
 const SPARKLINE_SAMPLE_INTERVAL_MS = 200
+
+/** Maximum on-demand collection window for channel report requests (ms) */
+const MAX_REPORT_COLLECT_MS = 5_000
+
+// ============================================================================
+// Public Types
+// ============================================================================
+
+/** Independent lease holders that keep browser collectors running. */
+export type CollectionConsumer = 'panel' | 'headless' | 'channel'
+
+/** Raw metrics and profiler snapshot for the active story. */
+export interface StoryMetricsSnapshot {
+  storyId: string
+  metrics: PerformanceMetrics
+  profilers: Record<string, ReactMetrics>
+}
+
+/** Read-only browser bridge exposed on `globalThis.__STORYBOOK_PERFORMANCE__`. */
+export interface StorybookPerformanceBridge {
+  getMetrics: () => StoryMetricsSnapshot | null
+  getReport: () => PerformanceReport | null
+  enableHeadlessCollection: () => void
+  disableHeadlessCollection: () => void
+}
+
+export interface ReportRequestPayload {
+  requestId?: string
+  collectMs?: number
+}
+
+declare global {
+  var __STORYBOOK_PERFORMANCE__: StorybookPerformanceBridge | undefined
+}
+
+// ============================================================================
+// Cross-Bundle Shared Preview State
+// ============================================================================
+
+const SHARED_STATE_SYMBOL = Symbol.for('@github-ui/storybook-addon-performance-panel/preview-core')
+
+type PreviewChannel = ReturnType<typeof addons.getChannel>
+
+interface SharedPreviewState {
+  activeCore: PerformanceMonitorCore | null
+  headlessCollection: boolean
+  reportChannel: PreviewChannel | null
+  reportListener: ((payload?: ReportRequestPayload) => void) | null
+}
+
+function getSharedState(): SharedPreviewState {
+  const holder = globalThis as Record<symbol, SharedPreviewState | undefined>
+  let state = holder[SHARED_STATE_SYMBOL]
+  if (!state) {
+    state = {
+      activeCore: null,
+      headlessCollection: false,
+      reportChannel: null,
+      reportListener: null,
+    }
+    holder[SHARED_STATE_SYMBOL] = state
+  }
+  return state
+}
 
 // ============================================================================
 // Inspect Element Utilities
@@ -109,10 +174,12 @@ export class PerformanceMonitorCore {
 
   private metricsIntervalId: ReturnType<typeof setInterval> | null = null
   private sparklineIntervalId: ReturnType<typeof setInterval> | null = null
+  private pendingReportTimers = new Set<ReturnType<typeof setTimeout>>()
   private containerElement: HTMLElement | null = null
   private containerCleanup: (() => void) | null = null
   private channelCleanups: (() => void)[] = []
-  private panelVisible = false
+  private consumers = new Set<CollectionConsumer>()
+  private isStarted = false
   private overheadTelemetry: OverheadTelemetry | undefined
 
   constructor(storyId: string, {overheadTelemetry}: {overheadTelemetry?: OverheadTelemetry} = {}) {
@@ -128,10 +195,78 @@ export class PerformanceMonitorCore {
     })
   }
 
-  /** Set up channel listeners. Browser collectors begin when the panel becomes visible. */
+  /** Acquire a collection lease for a consumer, starting collectors if needed. */
+  acquireCollection(consumer: CollectionConsumer): void {
+    this.consumers.add(consumer)
+    this.#syncCollectionState()
+  }
+
+  /** Release a collection lease for a consumer, stopping collectors when none remain. */
+  releaseCollection(consumer: CollectionConsumer): void {
+    this.consumers.delete(consumer)
+    this.#syncCollectionState()
+  }
+
+  /** Compute a raw metrics and React profiler snapshot for this core's story. */
+  getSnapshot(): StoryMetricsSnapshot {
+    const metrics = this.manager.computeMetrics()
+    const profilers: Record<string, ReactMetrics> = {}
+    for (const id of this.manager.getProfilerIds()) {
+      const profilerMetrics = this.manager.getProfilerMetrics(id)
+      if (profilerMetrics) {
+        profilers[id] = profilerMetrics
+      }
+    }
+    return {
+      storyId: this.storyId,
+      metrics,
+      profilers,
+    }
+  }
+
+  /** Evaluate the current story's performance report. */
+  getReport(): PerformanceReport {
+    const snapshot = this.getSnapshot()
+    return evaluatePerformanceReport(snapshot.storyId, snapshot.metrics, snapshot.profilers)
+  }
+
+  /** Handle a channel `REQUEST_REPORT` payload, optionally collecting for a requested window. */
+  handleReportRequest(payload?: ReportRequestPayload): void {
+    if (!this.isStarted || !payload?.requestId) return
+
+    const channel = addons.getChannel()
+    const requestId = payload.requestId
+    const rawCollectMs =
+      typeof payload.collectMs === 'number' && Number.isFinite(payload.collectMs) ? payload.collectMs : 0
+    const collectMs = Math.max(0, Math.min(MAX_REPORT_COLLECT_MS, rawCollectMs))
+
+    if (collectMs > 0 && !this.consumers.has('panel') && !this.consumers.has('headless')) {
+      this.acquireCollection('channel')
+      const timerId = setTimeout(() => {
+        this.pendingReportTimers.delete(timerId)
+        if (!this.isStarted) return
+        const report = this.getReport()
+        if (this.pendingReportTimers.size === 0) {
+          this.releaseCollection('channel')
+        }
+        channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report})
+      }, collectMs)
+      this.pendingReportTimers.add(timerId)
+      return
+    }
+
+    const report = this.getReport()
+    channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report})
+  }
+
+  /** Set up channel listeners. Browser collectors begin when at least one consumer holds a lease. */
   start(): void {
     const channel = addons.getChannel()
-    this.panelVisible = false
+    this.isStarted = true
+
+    if (getSharedState().headlessCollection) {
+      this.acquireCollection('headless')
+    }
 
     const emitMetrics = () => {
       const emit = () => {
@@ -163,16 +298,13 @@ export class PerformanceMonitorCore {
     }
 
     const handlePanelVisibility = (visible: boolean) => {
-      this.panelVisible = visible
       if (visible) {
-        this.manager.start()
-        this.#startContainerObservation()
+        this.acquireCollection('panel')
         emitMetrics()
         this.#startLiveUpdates(emitMetrics)
       } else {
         this.#stopLiveUpdates()
-        this.#stopContainerObservation()
-        this.manager.stop()
+        this.releaseCollection('panel')
       }
     }
 
@@ -180,6 +312,7 @@ export class PerformanceMonitorCore {
     channel.on(PERF_EVENTS.RESET, handleReset)
     channel.on(PERF_EVENTS.PANEL_VISIBILITY, handlePanelVisibility)
     channel.on(PERF_EVENTS.INSPECT_ELEMENT, handleInspectElement)
+    ensureReportChannelListener()
 
     this.channelCleanups = [
       () => {
@@ -201,10 +334,16 @@ export class PerformanceMonitorCore {
 
   /**
    * Stop all collectors and clean up resources.
-   * Removes channel listeners and clears intervals.
+   * Removes channel listeners and clears intervals and pending report timers.
    */
   stop(): void {
-    this.panelVisible = false
+    for (const timerId of this.pendingReportTimers) {
+      clearTimeout(timerId)
+    }
+    this.pendingReportTimers.clear()
+
+    this.consumers.clear()
+    this.isStarted = false
     this.#stopLiveUpdates()
     this.#stopContainerObservation()
     this.manager.stop()
@@ -222,7 +361,18 @@ export class PerformanceMonitorCore {
     this.manager.reset()
   }
 
+  #syncCollectionState(): void {
+    if (this.consumers.size > 0 && !this.manager.isRunning) {
+      this.manager.start()
+      this.#startContainerObservation()
+    } else if (this.consumers.size === 0 && this.manager.isRunning) {
+      this.#stopContainerObservation()
+      this.manager.stop()
+    }
+  }
+
   #startLiveUpdates(emitMetrics: () => void): void {
+    if (!this.consumers.has('panel')) return
     this.metricsIntervalId ??= setInterval(emitMetrics, UPDATE_INTERVAL_MS)
     this.sparklineIntervalId ??= setInterval(() => {
       if (this.overheadTelemetry) {
@@ -247,7 +397,7 @@ export class PerformanceMonitorCore {
   }
 
   #startContainerObservation(): void {
-    if (!this.panelVisible || !this.containerElement || this.containerCleanup) return
+    if (this.consumers.size === 0 || !this.containerElement || this.containerCleanup) return
     this.containerCleanup = this.manager.observeContainer(this.containerElement)
   }
 
@@ -258,7 +408,7 @@ export class PerformanceMonitorCore {
 
   /**
    * Register a DOM container for element counting and mutation tracking.
-   * Observation is active only while the panel is visible.
+   * Observation is active only while at least one consumer holds a lease.
    */
   observeContainer(element: HTMLElement): () => void {
     if (this.containerElement !== element) {
@@ -276,22 +426,41 @@ export class PerformanceMonitorCore {
 }
 
 // ============================================================================
-// Active Core Singleton
+// Active Core & Headless Collection State
 // ============================================================================
 
 /**
- * The currently active core instance.
- *
- * Only one story is active at a time in Storybook's preview, so a single
- * active core suffices. The universal decorator sets this when a story
- * renders, and the React profiler decorator reads it to report render
- * metrics to the same core.
+ * Ensure a single `REQUEST_REPORT` listener is attached to the current
+ * Storybook preview channel. Delegates to the active core when present,
+ * or immediately replies with `report: null` when monitoring is disabled.
  */
-let _activeCore: PerformanceMonitorCore | null = null
+export function ensureReportChannelListener(): void {
+  const shared = getSharedState()
+  const channel = addons.getChannel()
+
+  if (shared.reportChannel && shared.reportListener) {
+    shared.reportChannel.off(PERF_EVENTS.REQUEST_REPORT, shared.reportListener)
+  }
+
+  const handleRequestReport = (payload?: ReportRequestPayload) => {
+    if (!payload?.requestId) return
+
+    if (!shared.activeCore) {
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId: payload.requestId, report: null})
+      return
+    }
+
+    shared.activeCore.handleReportRequest(payload)
+  }
+
+  channel.on(PERF_EVENTS.REQUEST_REPORT, handleRequestReport)
+  shared.reportChannel = channel
+  shared.reportListener = handleRequestReport
+}
 
 /** Get the currently active performance monitoring core (if any). */
 export function getActiveCore(): PerformanceMonitorCore | null {
-  return _activeCore
+  return getSharedState().activeCore
 }
 
 /**
@@ -299,8 +468,66 @@ export function getActiveCore(): PerformanceMonitorCore | null {
  * Pass `null` to clear without setting a replacement.
  */
 export function setActiveCore(core: PerformanceMonitorCore | null): void {
-  if (_activeCore && _activeCore !== core) {
-    _activeCore.stop()
+  const shared = getSharedState()
+  if (shared.activeCore && shared.activeCore !== core) {
+    shared.activeCore.stop()
   }
-  _activeCore = core
+  shared.activeCore = core
 }
+
+/** Enable or disable headless collection across stories (for Vitest/CI/Playwright). */
+export function setHeadlessCollection(enabled: boolean): void {
+  const shared = getSharedState()
+  shared.headlessCollection = enabled
+  if (shared.activeCore) {
+    if (enabled) {
+      shared.activeCore.acquireCollection('headless')
+    } else {
+      shared.activeCore.releaseCollection('headless')
+    }
+  }
+}
+
+/** Whether headless collection is currently enabled. */
+export function isHeadlessCollectionEnabled(): boolean {
+  return getSharedState().headlessCollection
+}
+
+/** Compute a raw metrics snapshot for the active story, or `null` if none is active. */
+export function getStoryMetricsSnapshot(): StoryMetricsSnapshot | null {
+  return getActiveCore()?.getSnapshot() ?? null
+}
+
+/** Evaluate a structured `PerformanceReport` for the active story, or `null` if none is active. */
+export function getStoryPerformanceReport(): PerformanceReport | null {
+  return getActiveCore()?.getReport() ?? null
+}
+
+// ============================================================================
+// Read-Only Browser Bridge
+// ============================================================================
+
+function installBrowserBridge(): void {
+  if (typeof globalThis === 'undefined') return
+  if (Object.prototype.hasOwnProperty.call(globalThis, '__STORYBOOK_PERFORMANCE__')) return
+
+  const bridge: StorybookPerformanceBridge = Object.freeze({
+    getMetrics: getStoryMetricsSnapshot,
+    getReport: getStoryPerformanceReport,
+    enableHeadlessCollection: () => {
+      setHeadlessCollection(true)
+    },
+    disableHeadlessCollection: () => {
+      setHeadlessCollection(false)
+    },
+  })
+
+  Object.defineProperty(globalThis, '__STORYBOOK_PERFORMANCE__', {
+    value: bridge,
+    writable: false,
+    enumerable: false,
+    configurable: true,
+  })
+}
+
+installBrowserBridge()

@@ -70,6 +70,10 @@
       "types": "./dist/manager.d.ts",
       "default": "./dist/manager.js"
     },
+    "./test": {
+      "types": "./dist/test.d.ts",
+      "default": "./dist/test.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -93,7 +97,8 @@
       "preview.ts",
       "preview-react.ts",
       "index.ts",
-      "index-react.ts"
+      "index-react.ts",
+      "test.ts"
     ],
     "nodeEntries": [
       "preset.ts"

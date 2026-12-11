@@ -11,8 +11,165 @@
  * @module preset
  */
 
+import {randomUUID} from 'crypto'
 import {dirname, join} from 'path'
 import {fileURLToPath} from 'url'
+
+import {PERF_EVENTS} from './core/performance-types'
+
+/** Dev-server HTTP endpoint that returns the live story's evaluated `PerformanceReport`. */
+export const PERFORMANCE_REPORT_ENDPOINT = '/__performance-panel/report'
+
+const DEFAULT_TIMEOUT_MS = 2_000
+const MIN_TIMEOUT_MS = 100
+const MAX_TIMEOUT_MS = 10_000
+
+const DEFAULT_COLLECT_MS = 0
+const MIN_COLLECT_MS = 0
+const MAX_COLLECT_MS = 5_000
+
+/** Minimal structural channel interface compatible with Storybook's server `Channel`. */
+export interface ServerChannelLike {
+  emit(eventName: string, ...args: unknown[]): void
+  on(eventName: string, listener: (...args: unknown[]) => void): void
+  off?: (eventName: string, listener: (...args: unknown[]) => void) => void
+  removeListener?: (eventName: string, listener: (...args: unknown[]) => void) => void
+}
+
+/** Minimal structural HTTP request interface compatible with Node `IncomingMessage`. */
+export interface ServerRequestLike {
+  url?: string
+  on?: (event: string, listener: () => void) => void
+  off?: (event: string, listener: () => void) => void
+  removeListener?: (event: string, listener: () => void) => void
+}
+
+/** Minimal structural HTTP response interface compatible with Node `ServerResponse`. */
+export interface ServerResponseLike {
+  statusCode: number
+  writableEnded?: boolean
+  setHeader(name: string, value: string): void
+  end(chunk?: string): void
+}
+
+export type ServerRouteHandler<
+  TReq extends ServerRequestLike = ServerRequestLike,
+  TRes extends ServerResponseLike = ServerResponseLike,
+> = (req: TReq, res: TRes) => void
+
+/** Minimal structural dev-server app interface compatible with Storybook's `ServerApp`. */
+export interface ServerAppLike {
+  get(pattern: string, handler: ServerRouteHandler): unknown
+}
+
+function parseClampedInt(raw: string | null, fallback: number, min: number, max: number): number {
+  if (raw === null || raw.trim() === '') return fallback
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed)) return fallback
+  return Math.max(min, Math.min(max, Math.round(parsed)))
+}
+
+function isMatchingReportResponse(
+  payload: unknown,
+  requestId: string,
+): payload is {requestId: string; report?: unknown} {
+  return typeof payload === 'object' && payload !== null && 'requestId' in payload && payload.requestId === requestId
+}
+
+/**
+ * Create an HTTP middleware handler for `PERFORMANCE_REPORT_ENDPOINT`.
+ * Requests a live performance report from the preview iframe over the
+ * Storybook server channel and responds with JSON.
+ */
+export function createReportMiddleware(getChannel: () => ServerChannelLike | null): ServerRouteHandler {
+  return (req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8')
+    res.setHeader('Cache-Control', 'no-store')
+
+    const channel = getChannel()
+    if (!channel) {
+      res.statusCode = 503
+      res.end(JSON.stringify({error: 'Storybook server channel is not available'}))
+      return
+    }
+
+    const parsedUrl = new URL(req.url ?? PERFORMANCE_REPORT_ENDPOINT, 'http://localhost')
+    const timeoutMs = parseClampedInt(
+      parsedUrl.searchParams.get('timeout'),
+      DEFAULT_TIMEOUT_MS,
+      MIN_TIMEOUT_MS,
+      MAX_TIMEOUT_MS,
+    )
+    const collectMs = parseClampedInt(
+      parsedUrl.searchParams.get('collectMs'),
+      DEFAULT_COLLECT_MS,
+      MIN_COLLECT_MS,
+      MAX_COLLECT_MS,
+    )
+
+    const requestId = randomUUID()
+    let settled = false
+
+    const unsubscribeChannel = () => {
+      if (channel.off) {
+        channel.off(PERF_EVENTS.REPORT_RESPONSE, handleResponse)
+      } else {
+        channel.removeListener?.(PERF_EVENTS.REPORT_RESPONSE, handleResponse)
+      }
+    }
+
+    const unsubscribeRequest = () => {
+      if (req.off) {
+        req.off('close', handleClose)
+      } else {
+        req.removeListener?.('close', handleClose)
+      }
+    }
+
+    const cleanup = () => {
+      clearTimeout(timeoutId)
+      unsubscribeChannel()
+      unsubscribeRequest()
+    }
+
+    const finish = (statusCode: number, body: unknown) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (res.writableEnded) return
+      res.statusCode = statusCode
+      res.end(JSON.stringify(body))
+    }
+
+    const handleResponse = (payload?: unknown) => {
+      if (!isMatchingReportResponse(payload, requestId)) return
+      if (payload.report !== null && payload.report !== undefined) {
+        finish(200, payload.report)
+      } else {
+        finish(404, {error: 'No active story is currently monitored in preview'})
+      }
+    }
+
+    const handleClose = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+    }
+
+    channel.on(PERF_EVENTS.REPORT_RESPONSE, handleResponse)
+    req.on?.('close', handleClose)
+
+    const timeoutId = setTimeout(() => {
+      finish(503, {
+        error: 'Timed out waiting for preview performance report. Ensure a Storybook story is open in a browser.',
+      })
+    }, timeoutMs + collectMs)
+
+    channel.emit(PERF_EVENTS.REQUEST_REPORT, {requestId, collectMs})
+  }
+}
+
+let activeServerChannel: ServerChannelLike | null = null
 
 /**
  * Get the directory of this file at runtime.
@@ -31,4 +188,25 @@ function getAddonDir(): string {
  */
 export function managerEntries(entry: string[] = []): string[] {
   return [...entry, join(getAddonDir(), 'manager.js')]
+}
+
+/**
+ * Storybook 11 preset hook that captures the server channel so the dev-server
+ * HTTP report endpoint can request live snapshots from the preview iframe.
+ */
+export function experimental_serverChannel<T extends ServerChannelLike>(channel: T): T {
+  activeServerChannel = channel
+  return channel
+}
+
+/**
+ * Storybook 11 preset hook that registers the zero-dependency JSON snapshot
+ * endpoint at `/__performance-panel/report` on the dev server.
+ */
+export function experimental_devServer<T extends ServerAppLike>(app: T): T {
+  app.get(
+    PERFORMANCE_REPORT_ENDPOINT,
+    createReportMiddleware(() => activeServerChannel),
+  )
+  return app
 }

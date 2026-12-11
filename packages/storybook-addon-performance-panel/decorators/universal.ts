@@ -11,17 +11,27 @@
  * - Observes the Storybook root element for DOM counting
  * - Works with any framework renderer
  *
- * For React projects, use the default `preview` entry instead, which includes
- * React.Profiler integration for richer React-specific metrics.
+ * For React projects, use the `@github-ui/storybook-addon-performance-panel/react`
+ * entry instead, which includes React.Profiler integration for richer
+ * React-specific metrics.
  *
  * @module performance-decorator-universal
- * @see {@link ./preview-core.ts} - The core lifecycle management
- * @see {@link ./performance-decorator.tsx} - React-specific decorator with Profiler support
+ * @see {@link ../core/preview-core.ts} - The core lifecycle management
+ * @see {@link ./react.tsx} - React-specific decorator with Profiler support
  */
 
-import type {DecoratorFunction, Renderer} from 'storybook/internal/types'
+import type {DecoratorFunction, Renderer, StoryContext} from 'storybook/internal/types'
 
-import {getActiveCore, PerformanceMonitorCore, setActiveCore} from '../core/preview-core'
+import {formatPerformanceFindings} from '../core/performance-report'
+import type {PerformancePanelParameters} from '../core/performance-types'
+import {
+  ensureReportChannelListener,
+  getActiveCore,
+  getStoryPerformanceReport,
+  isHeadlessCollectionEnabled,
+  PerformanceMonitorCore,
+  setActiveCore,
+} from '../core/preview-core'
 
 // ============================================================================
 // Root Element Discovery
@@ -84,7 +94,7 @@ function waitForStorybookRoot(core: PerformanceMonitorCore, onFound: (root: HTML
  * @example
  * // In .storybook/preview.ts (for non-React frameworks)
  * import type { Preview } from 'storybook'
- * import { withPerformanceMonitor } from '@github-ui/storybook-addon-performance-panel/preview-universal'
+ * import { withPerformanceMonitor } from '@github-ui/storybook-addon-performance-panel'
  *
  * const preview: Preview = {
  *   decorators: [withPerformanceMonitor],
@@ -92,9 +102,10 @@ function waitForStorybookRoot(core: PerformanceMonitorCore, onFound: (root: HTML
  * export default preview
  */
 export const withPerformanceMonitor: DecoratorFunction = (storyFn, ctx): Renderer['storyResult'] => {
-  const params = ctx.parameters.performancePanel as {disable?: boolean} | undefined
+  const params = ctx.parameters.performancePanel as PerformancePanelParameters | undefined
   if (params?.disable) {
     setActiveCore(null)
+    ensureReportChannelListener()
     return storyFn()
   }
 
@@ -117,5 +128,47 @@ export const withPerformanceMonitor: DecoratorFunction = (storyFn, ctx): Rendere
     })
   }
 
+  if (params?.report === true) {
+    core.acquireCollection('headless')
+  }
+
   return storyFn()
+}
+
+interface StoryReportingLike {
+  addReport?: (report: {
+    type: string
+    version: number
+    result: unknown
+    status: 'passed' | 'warning' | 'failed'
+  }) => void | Promise<void>
+}
+
+/**
+ * Storybook `afterEach` hook that evaluates the active story's performance
+ * metrics and attaches a structured `performance` report via
+ * `context.reporting.addReport` when headless reporting or `parameters.performancePanel.report`
+ * is active.
+ */
+export async function afterEachPerformanceReport(context: StoryContext): Promise<void> {
+  const params = context.parameters.performancePanel as PerformancePanelParameters | undefined
+  if (params?.disable) return
+  if (!isHeadlessCollectionEnabled() && !params?.report) return
+
+  const report = getStoryPerformanceReport()
+  if (report?.storyId !== context.id) return
+
+  const reporting = context.reporting as StoryReportingLike | undefined
+  if (reporting?.addReport) {
+    await reporting.addReport({
+      type: 'performance',
+      version: 2,
+      result: report,
+      status: report.status,
+    })
+  }
+
+  if (params?.failOnError && report.status === 'failed') {
+    throw new Error(formatPerformanceFindings(report))
+  }
 }
