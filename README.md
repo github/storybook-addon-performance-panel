@@ -6,7 +6,7 @@ A [Storybook](https://storybook.js.org) addon that provides real-time performanc
 
 ## Quick Start
 
-Requires Storybook 11+ (`^11.0.0`) and Node 24+.
+Requires Storybook 11+ (`^11.0.0`), Node 24+, and **React 18+ or 19+** (`^18 || ^19`) when using `./react`.
 
 ### Non-React projects (default: HTML, Vue, Svelte, Web Components, etc.)
 
@@ -64,6 +64,12 @@ Performance data can be collected without opening the manager panel for CI, Vite
 - **Storybook 11 `afterEach` reporting**: When headless collection or `parameters: { performancePanel: { report: true } }` is enabled, the addon waits for 2 animation frames (plus optional `settleMs`) and attaches a structured v2 `PerformanceReport` via `context.reporting.addReport({ type: 'performance', version: 2, result, status })` (captured in `@storybook/addon-vitest` `task.meta.reports`). Configure per-story thresholds via `parameters: { performancePanel: { budgets: { ... } } }` and set `failOnError: true` to fail stories on error-threshold findings in headless / Vitest test runs (without crashing interactive `storybook dev`) so CI and `@storybook/addon-mcp` `test-run` surface regressions.
 - **Browser bridge**: `window.__STORYBOOK_PERFORMANCE__` exposes `getReport(options?)`, `getSummaryReport(options?)`, `getMetrics()` (returns `StoryMetricsSnapshot | null`), `enableHeadlessCollection()`, and `disableHeadlessCollection()` for Playwright MCP and Chrome DevTools MCP.
 - **Dev-server HTTP JSON bridge**: Query `GET /__performance-panel/report` (an HTTP JSON endpoint for MCP/agent tooling, not an MCP Streamable HTTP server itself) on the running Storybook dev server with optional `?collectMs=<ms>&timeout=<ms>&reset=1&storyId=<id>&detail=summary|full` to fetch a live report over Storybook's server channel. Responds with `200` (full or compact summary report JSON), `403` (blocked for `Sec-Fetch-Site: cross-site` or `same-site` browser requests; same-origin and headerless CLI/MCP clients allowed), `404` (no monitored story active), `409` (story changed or collection reset mid-window), `429` (too many concurrent in-flight requests), or `503` (channel unavailable or timed out).
+
+**Requirements:**
+
+- **Real browser required:** headless collection (`./test` and `afterEach`) requires a real browser runner (for example `@storybook/addon-vitest` with `@vitest/browser-playwright` and Playwright browsers, or Playwright directly). Simulated DOM environments (`jsdom`, `happy-dom`) do not provide real `PerformanceObserver`, layout, paint, or `requestAnimationFrame` timing.
+- **Chromium for full CI budgets:** LoAF, CLS, Long Tasks, Element Timing, and memory metrics require Chromium (Firefox and WebKit report those metrics as `0`, `null`, or `false`). Pass `--enable-precise-memory-info` to headless Chromium if you assert short-window `memoryDeltaMB` budgets.
+- **Bring your own browser for `/__performance-panel/report`:** the addon has no Playwright runtime dependency and never launches a browser itself; a browser tab, Playwright MCP, or Chrome DevTools MCP must have the story open against `storybook dev`.
 
 ## Migrating from v1
 

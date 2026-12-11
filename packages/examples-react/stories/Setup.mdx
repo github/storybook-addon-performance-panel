@@ -4,7 +4,7 @@ import {Meta} from '@storybook/addon-docs/blocks'
 
 # Setup Guide
 
-Requires Storybook 11+ (`^11.0.0`) and Node 24+.
+Requires Storybook 11+ (`^11.0.0`), Node 24+, and **React 18+ or 19+** (`^18 || ^19`) when using `./react`.
 
 ## Installation
 
@@ -124,6 +124,12 @@ This uses the profiling build of React DOM which includes Profiler API support w
 > **Experimental:** The `./test` helpers, report schema, `parameters.performancePanel` reporting options, browser bridge (`window.__STORYBOOK_PERFORMANCE__`), and `/__performance-panel/report` dev-server endpoint are experimental and may change in v2.x minor releases as Storybook's MCP and Open Services APIs mature.
 
 Collect structured performance metrics and reports without opening the manager UI:
+
+**Requirements:**
+
+- **Real browser required:** headless collection (`./test` and `afterEach`) requires a real browser runner (for example `@storybook/addon-vitest` with `@vitest/browser-playwright` and Playwright browsers, or Playwright directly). Simulated DOM environments (`jsdom`, `happy-dom`) do not provide real `PerformanceObserver`, layout, paint, or `requestAnimationFrame` timing.
+- **Chromium for full CI budgets:** LoAF, CLS, Long Tasks, Element Timing, and memory metrics require Chromium (Firefox and WebKit report those metrics as `0`, `null`, or `false`). Pass `--enable-precise-memory-info` to headless Chromium if you assert short-window `memoryDeltaMB` budgets.
+- **Bring your own browser for `/__performance-panel/report`:** the addon has no Playwright runtime dependency and never launches a browser itself; a browser tab, Playwright MCP, or Chrome DevTools MCP must have the story open against `storybook dev`.
 
 ### Test helpers (`@github-ui/storybook-addon-performance-panel/test`)
 
