@@ -789,8 +789,45 @@ export const DEFAULT_METRICS: PerformanceMetrics = {
 // ============================================================================
 
 // ============================================================================
-// Story Parameters
+// Story Parameters & Budgets
 // ============================================================================
+
+/** Per-metric warning and error budget thresholds. */
+export interface PerformanceBudgetOverride {
+  warning?: number
+  error?: number
+}
+
+/** Metric keys that support budget overrides in `PerformanceReport` evaluation. */
+export type PerformanceBudgetMetricKey =
+  | 'fps'
+  | 'maxFrameTime'
+  | 'inferredDroppedFrames'
+  | 'inpMs'
+  | 'firstInputDelay'
+  | 'longTasks'
+  | 'totalBlockingTime'
+  | 'loafCount'
+  | 'totalLoafBlockingDuration'
+  | 'layoutShiftScore'
+  | 'domMutationsPerSecond'
+  | 'memoryDeltaMB'
+  | 'domElements'
+  | 'scriptResourceLoadTime'
+  | 'layerPromotionCandidates'
+  | 'reactPostMountMaxDuration'
+  | 'reactRenderCount'
+  | 'slowReactUpdates'
+  | 'maxCommitLag'
+
+/**
+ * Per-metric budget overrides for report evaluation.
+ * Pass a single number to set a hard error threshold (with no separate warning band),
+ * or `{warning, error}` to customize both bounds.
+ * For `fps` (higher is better), values below `warning` warn and below `error` fail.
+ * For all other metrics (lower is better), values above `warning` warn and above `error` fail.
+ */
+export type PerformanceBudgets = Partial<Record<PerformanceBudgetMetricKey, number | PerformanceBudgetOverride>>
 
 /**
  * Parameters for the performance panel addon.
@@ -818,6 +855,8 @@ export interface PerformancePanelParameters {
   failOnError?: boolean
   /** Optional settle wait in ms after 2 animation frames before `afterEach` evaluates the report (default `0`, clamped `0..5000`). */
   settleMs?: number
+  /** Optional per-metric budget overrides for report evaluation. */
+  budgets?: PerformanceBudgets
 }
 
 /** Status variant for color-coded display */

@@ -22,8 +22,13 @@ import {addons} from 'storybook/preview-api'
 
 import {CollectorManager} from '../collectors/collector-manager'
 import type {OverheadTelemetry} from './overhead-telemetry'
-import {evaluatePerformanceReport, type PerformanceReport} from './performance-report'
-import {PERF_EVENTS, type PerformanceMetrics, type ReactMetrics} from './performance-types'
+import {
+  evaluatePerformanceReport,
+  type PerformanceReport,
+  type PerformanceReportSummary,
+  summarizePerformanceReport,
+} from './performance-report'
+import {PERF_EVENTS, type PerformanceBudgets, type PerformanceMetrics, type ReactMetrics} from './performance-types'
 
 // ============================================================================
 // Timing Constants
@@ -55,7 +60,8 @@ export interface StoryMetricsSnapshot {
 /** Browser bridge exposed on `globalThis.__STORYBOOK_PERFORMANCE__`. */
 export interface StorybookPerformanceBridge {
   getMetrics: () => StoryMetricsSnapshot | null
-  getReport: () => PerformanceReport | null
+  getReport: (options?: {budgets?: PerformanceBudgets}) => PerformanceReport | null
+  getSummaryReport: (options?: {budgets?: PerformanceBudgets}) => PerformanceReportSummary | null
   enableHeadlessCollection: () => void
   disableHeadlessCollection: () => void
 }
@@ -183,6 +189,7 @@ export class PerformanceMonitorCore {
   private consumers = new Set<CollectionConsumer>()
   private isStarted = false
   private overheadTelemetry: OverheadTelemetry | undefined
+  private budgets: PerformanceBudgets | undefined
 
   constructor(storyId: string, {overheadTelemetry}: {overheadTelemetry?: OverheadTelemetry} = {}) {
     this.storyId = storyId
@@ -231,12 +238,18 @@ export class PerformanceMonitorCore {
     this.manager.refreshContainerMetrics()
   }
 
+  /** Set per-story budget overrides used when evaluating reports. */
+  setBudgets(budgets: PerformanceBudgets | undefined): void {
+    this.budgets = budgets
+  }
+
   /** Evaluate the current story's performance report. */
-  getReport(windowMs = 0): PerformanceReport {
+  getReport(windowMs = 0, budgetsOverride?: PerformanceBudgets): PerformanceReport {
     const snapshot = this.getSnapshot()
     return evaluatePerformanceReport(snapshot.storyId, snapshot.metrics, snapshot.profilers, {
       collecting: this.manager.isRunning,
       windowMs,
+      budgets: budgetsOverride ?? this.budgets,
     })
   }
 
@@ -535,8 +548,16 @@ export function getStoryMetricsSnapshot(): StoryMetricsSnapshot | null {
 }
 
 /** Evaluate a structured `PerformanceReport` for the active story, or `null` if none is active. */
-export function getStoryPerformanceReport(): PerformanceReport | null {
-  return getActiveCore()?.getReport() ?? null
+export function getStoryPerformanceReport(options?: {budgets?: PerformanceBudgets}): PerformanceReport | null {
+  return getActiveCore()?.getReport(0, options?.budgets) ?? null
+}
+
+/** Evaluate a compact `PerformanceReportSummary` for the active story, or `null` if none is active. */
+export function getStoryPerformanceSummaryReport(options?: {
+  budgets?: PerformanceBudgets
+}): PerformanceReportSummary | null {
+  const report = getStoryPerformanceReport(options)
+  return report ? summarizePerformanceReport(report) : null
 }
 
 // ============================================================================
@@ -550,6 +571,7 @@ function installBrowserBridge(): void {
   const bridge: StorybookPerformanceBridge = Object.freeze({
     getMetrics: getStoryMetricsSnapshot,
     getReport: getStoryPerformanceReport,
+    getSummaryReport: getStoryPerformanceSummaryReport,
     enableHeadlessCollection: () => {
       setHeadlessCollection(true)
     },

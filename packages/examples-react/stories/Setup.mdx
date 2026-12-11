@@ -4,7 +4,7 @@ import {Meta} from '@storybook/addon-docs/blocks'
 
 # Setup Guide
 
-Requires Storybook 11+ (`^11.0.0`) and Node 22.12+.
+Requires Storybook 11+ (`^11.0.0`) and Node 24+.
 
 ## Installation
 
@@ -132,17 +132,18 @@ import {
   evaluatePerformanceReport,
   getStoryMetrics,
   getStoryPerformanceReport,
+  summarizePerformanceReport,
 } from '@github-ui/storybook-addon-performance-panel/test'
 ```
 
 ### Storybook 11 `afterEach` reporting and Vitest
 
-When headless collection or `parameters: { performancePanel: { report: true } }` is enabled, the addon attaches a structured v2 `PerformanceReport` during Storybook 11's `afterEach` hook via `context.reporting.addReport({ type: 'performance', version: 2, result, status })` (captured in `@storybook/addon-vitest` `task.meta.reports`). Set `parameters: { performancePanel: { report: true, failOnError: true } }` to throw on error-threshold findings so CI and `@storybook/addon-mcp` `test-run` surface regressions.
+When headless collection or `parameters: { performancePanel: { report: true } }` is enabled, the addon waits for 2 animation frames (plus optional `settleMs`) and attaches a structured v2 `PerformanceReport` during Storybook 11's `afterEach` hook via `context.reporting.addReport({ type: 'performance', version: 2, result, status })` (captured in `@storybook/addon-vitest` `task.meta.reports`). Configure custom thresholds with `parameters.performancePanel.budgets` and set `parameters: { performancePanel: { report: true, failOnError: true } }` to throw on error-threshold findings so CI and `@storybook/addon-mcp` `test-run` surface regressions.
 
 ### Browser bridge and dev-server endpoint
 
-- **Browser bridge**: `window.__STORYBOOK_PERFORMANCE__` exposes `getReport()`, `getMetrics()`, `enableHeadlessCollection()`, and `disableHeadlessCollection()` for Playwright MCP and Chrome DevTools MCP.
-- **Dev-server HTTP endpoint**: Request `GET /__performance-panel/report` (with optional `?collectMs=<ms>&timeout=<ms>`) on the running Storybook dev server to fetch a live report over Storybook's server channel.
+- **Browser bridge**: `window.__STORYBOOK_PERFORMANCE__` exposes `getReport(options?)`, `getSummaryReport(options?)`, `getMetrics()`, `enableHeadlessCollection()`, and `disableHeadlessCollection()` for Playwright MCP and Chrome DevTools MCP.
+- **Dev-server HTTP endpoint**: Request `GET /__performance-panel/report` (with optional `?collectMs=<ms>&timeout=<ms>&reset=1&storyId=<id>&detail=summary|full`) on the running Storybook dev server to fetch a live report over Storybook's server channel. Cross-site browser requests (`Sec-Fetch-Site: cross-site`) receive `403`.
 
 ## View Mode Behavior
 

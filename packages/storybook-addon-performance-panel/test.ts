@@ -16,6 +16,7 @@
  */
 
 import {type PerformanceReport} from './core/performance-report'
+import {type PerformanceBudgets} from './core/performance-types'
 import {
   getStoryMetricsSnapshot,
   getStoryPerformanceReport as getActiveStoryPerformanceReport,
@@ -39,16 +40,30 @@ export function getStoryMetrics(): StoryMetricsSnapshot | null {
 }
 
 /** Evaluate a structured `PerformanceReport` for the active story. */
-export function getStoryPerformanceReport(): PerformanceReport | null {
-  return getActiveStoryPerformanceReport()
+export function getStoryPerformanceReport(options?: {budgets?: PerformanceBudgets}): PerformanceReport | null {
+  return getActiveStoryPerformanceReport(options)
 }
 
 export type {
   PerformanceFinding,
   PerformanceMeasurementInfo,
   PerformanceReport,
+  PerformanceReportDetail,
   PerformanceReportMetrics,
+  PerformanceReportSummary,
+  PerformanceSummaryMetrics,
+  ReactSummaryMetrics,
 } from './core/performance-report'
-export {evaluatePerformanceReport, formatPerformanceFindings} from './core/performance-report'
-export type {PerformanceMetrics, ReactMetrics} from './core/performance-types'
+export {
+  evaluatePerformanceReport,
+  formatPerformanceFindings,
+  summarizePerformanceReport,
+} from './core/performance-report'
+export type {
+  PerformanceBudgetMetricKey,
+  PerformanceBudgetOverride,
+  PerformanceBudgets,
+  PerformanceMetrics,
+  ReactMetrics,
+} from './core/performance-types'
 export type {StoryMetricsSnapshot} from './core/preview-core'

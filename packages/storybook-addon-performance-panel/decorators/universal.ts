@@ -130,6 +130,8 @@ export const withPerformanceMonitor: DecoratorFunction = (storyFn, ctx): Rendere
     })
   }
 
+  core.setBudgets(params?.budgets)
+
   if (params?.report === true) {
     core.acquireCollection('report')
   }

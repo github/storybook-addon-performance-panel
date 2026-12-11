@@ -10,9 +10,17 @@ export type {
   PerformanceFinding,
   PerformanceMeasurementInfo,
   PerformanceReport,
+  PerformanceReportDetail,
   PerformanceReportMetrics,
+  PerformanceReportSummary,
+  PerformanceSummaryMetrics,
+  ReactSummaryMetrics,
 } from './core/performance-report'
-export {evaluatePerformanceReport, formatPerformanceFindings} from './core/performance-report'
+export {
+  evaluatePerformanceReport,
+  formatPerformanceFindings,
+  summarizePerformanceReport,
+} from './core/performance-report'
 export type {
   AttributionRect,
   ElementTimingAttribution,
@@ -24,6 +32,9 @@ export type {
   MetricProvenance,
   MetricQuality,
   MetricUnit,
+  PerformanceBudgetMetricKey,
+  PerformanceBudgetOverride,
+  PerformanceBudgets,
   PerformanceMetricMetadata,
   PerformanceMetrics,
   PerformancePanelParameters,

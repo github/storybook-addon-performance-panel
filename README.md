@@ -6,7 +6,7 @@ A [Storybook](https://storybook.js.org) addon that provides real-time performanc
 
 ## Quick Start
 
-Requires Storybook 11+ (`^11.0.0`) and Node 22.12+.
+Requires Storybook 11+ (`^11.0.0`) and Node 24+.
 
 ### Non-React projects (default: HTML, Vue, Svelte, Web Components, etc.)
 
@@ -58,10 +58,10 @@ The performance panel appears as a "⚡ Performance" tab at the bottom of Storyb
 
 Performance data can be collected without opening the manager panel for CI, Vitest runs, and MCP/AI agents:
 
-- **Test helpers (`@github-ui/storybook-addon-performance-panel/test`)**: Use `enableHeadlessCollection`, `disableHeadlessCollection`, `getStoryMetrics` (returns `StoryMetricsSnapshot | null`), `getStoryPerformanceReport`, `evaluatePerformanceReport`, and `formatPerformanceFindings` in story tests. Reports include a `measurement` object (`collecting`, `observedFrames`, `windowMs`, `frameBudget`) and return `status: 'insufficient-data'` when collectors were not running.
-- **Storybook 11 `afterEach` reporting**: When headless collection or `parameters: { performancePanel: { report: true } }` is enabled, the addon waits for 2 animation frames (plus optional `settleMs`) and attaches a structured v2 `PerformanceReport` via `context.reporting.addReport({ type: 'performance', version: 2, result, status })` (captured in `@storybook/addon-vitest` `task.meta.reports`). Set `parameters: { performancePanel: { failOnError: true } }` to fail stories on error-threshold findings so CI and `@storybook/addon-mcp` `test-run` surface regressions.
-- **Browser bridge**: `window.__STORYBOOK_PERFORMANCE__` exposes `getReport()`, `getMetrics()` (returns `StoryMetricsSnapshot | null`), `enableHeadlessCollection()`, and `disableHeadlessCollection()` for Playwright MCP and Chrome DevTools MCP.
-- **Dev-server HTTP JSON bridge**: Query `GET /__performance-panel/report` (an HTTP JSON endpoint for MCP/agent tooling, not an MCP Streamable HTTP server itself) on the running Storybook dev server with optional `?collectMs=<ms>&timeout=<ms>&reset=1&storyId=<id>` to fetch a live report over Storybook's server channel. Responds with `200` (report JSON), `404` (no monitored story active), `409` (story changed mid-collection), or `503` (channel unavailable or timed out).
+- **Test helpers (`@github-ui/storybook-addon-performance-panel/test`)**: Use `enableHeadlessCollection`, `disableHeadlessCollection`, `getStoryMetrics` (returns `StoryMetricsSnapshot | null`), `getStoryPerformanceReport`, `evaluatePerformanceReport`, `summarizePerformanceReport`, and `formatPerformanceFindings` in story tests. Pass `{ budgets }` to override per-metric warning/error thresholds. Reports include a `measurement` object (`collecting`, `observedFrames`, `windowMs`, `frameBudget`) and return `status: 'insufficient-data'` when collectors were not running.
+- **Storybook 11 `afterEach` reporting**: When headless collection or `parameters: { performancePanel: { report: true } }` is enabled, the addon waits for 2 animation frames (plus optional `settleMs`) and attaches a structured v2 `PerformanceReport` via `context.reporting.addReport({ type: 'performance', version: 2, result, status })` (captured in `@storybook/addon-vitest` `task.meta.reports`). Configure per-story thresholds via `parameters: { performancePanel: { budgets: { ... } } }` and set `failOnError: true` to fail stories on error-threshold findings so CI and `@storybook/addon-mcp` `test-run` surface regressions.
+- **Browser bridge**: `window.__STORYBOOK_PERFORMANCE__` exposes `getReport(options?)`, `getSummaryReport(options?)`, `getMetrics()` (returns `StoryMetricsSnapshot | null`), `enableHeadlessCollection()`, and `disableHeadlessCollection()` for Playwright MCP and Chrome DevTools MCP.
+- **Dev-server HTTP JSON bridge**: Query `GET /__performance-panel/report` (an HTTP JSON endpoint for MCP/agent tooling, not an MCP Streamable HTTP server itself) on the running Storybook dev server with optional `?collectMs=<ms>&timeout=<ms>&reset=1&storyId=<id>&detail=summary|full` to fetch a live report over Storybook's server channel. Responds with `200` (full or compact summary report JSON), `403` (blocked when `Sec-Fetch-Site: cross-site`), `404` (no monitored story active), `409` (story changed mid-collection), or `503` (channel unavailable or timed out).
 
 ## Project Structure
 

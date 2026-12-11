@@ -14,6 +14,9 @@ import {
   getStatusVariant,
   type MetricUnit,
   PERFORMANCE_METRIC_METADATA,
+  type PerformanceBudgetMetricKey,
+  type PerformanceBudgetOverride,
+  type PerformanceBudgets,
   type PerformanceMetrics,
   type ReactMetrics,
   THRESHOLDS,
@@ -25,6 +28,25 @@ import {
 
 /** Performance metrics payload with sparkline time-series arrays omitted for compactness. */
 export type PerformanceReportMetrics = Omit<PerformanceMetrics, 'fpsHistory' | 'frameTimeHistory' | 'memoryHistory'>
+
+/** Report detail level controlling whether bulky attribution payloads are included. */
+export type PerformanceReportDetail = 'full' | 'summary'
+
+/** Performance metrics payload with bulky per-event attribution arrays/details omitted. */
+export type PerformanceSummaryMetrics = Omit<
+  PerformanceReportMetrics,
+  | 'lastInteraction'
+  | 'slowestInteraction'
+  | 'interactionsByType'
+  | 'lastLoaf'
+  | 'worstLoaf'
+  | 'layoutShiftAttribution'
+  | 'scriptResources'
+  | 'elementTimings'
+>
+
+/** React profiler metrics payload with per-commit lag history omitted. */
+export type ReactSummaryMetrics = Omit<ReactMetrics, 'commitLagHistory'>
 
 /** A single threshold violation detected during report evaluation. */
 export interface PerformanceFinding {
@@ -56,10 +78,23 @@ export interface PerformanceReport {
   findings: PerformanceFinding[]
 }
 
-/** Optional collection metadata passed to `evaluatePerformanceReport`. */
+/** Compact performance evaluation report omitting detailed attribution arrays and commit lag history. */
+export interface PerformanceReportSummary {
+  version: 2
+  detail: 'summary'
+  storyId: string
+  status: PerformanceReport['status']
+  measurement: PerformanceMeasurementInfo
+  metrics: PerformanceSummaryMetrics
+  profilers: Record<string, ReactSummaryMetrics>
+  findings: PerformanceFinding[]
+}
+
+/** Optional collection metadata and budget overrides passed to `evaluatePerformanceReport`. */
 export interface EvaluatePerformanceReportOptions {
   collecting?: boolean
   windowMs?: number
+  budgets?: PerformanceBudgets
 }
 
 // ============================================================================
@@ -68,7 +103,7 @@ export interface EvaluatePerformanceReportOptions {
 
 type ThresholdResolver = number | ((frameBudget: number) => number)
 
-interface MetricThresholdCheck<TKey extends string> {
+interface MetricThresholdCheck<TKey extends PerformanceBudgetMetricKey> {
   metric: TKey
   label: string
   good: ThresholdResolver
@@ -76,13 +111,18 @@ interface MetricThresholdCheck<TKey extends string> {
   higherIsBetter?: boolean
 }
 
-interface ReactMetricThresholdCheck extends MetricThresholdCheck<keyof ReactMetrics> {
+type NumericBrowserMetricKey = Extract<
+  {
+    [K in keyof PerformanceReportMetrics]: PerformanceReportMetrics[K] extends number | null ? K : never
+  }[keyof PerformanceReportMetrics],
+  PerformanceBudgetMetricKey
+>
+
+type NumericReactMetricKey = Extract<keyof ReactMetrics, PerformanceBudgetMetricKey>
+
+interface ReactMetricThresholdCheck extends MetricThresholdCheck<NumericReactMetricKey> {
   unit: MetricUnit
 }
-
-type NumericBrowserMetricKey = {
-  [K in keyof PerformanceReportMetrics]: PerformanceReportMetrics[K] extends number | null ? K : never
-}[keyof PerformanceReportMetrics]
 
 function roundToTwoDecimals(value: number): number {
   return Math.round(value * 100) / 100
@@ -90,6 +130,30 @@ function roundToTwoDecimals(value: number): number {
 
 function resolveThreshold(threshold: ThresholdResolver, frameBudget: number): number {
   return typeof threshold === 'function' ? threshold(frameBudget) : threshold
+}
+
+function resolveBudgetBounds(
+  defaultGood: number,
+  defaultWarning: number,
+  override: number | PerformanceBudgetOverride | undefined,
+  higherIsBetter = false,
+): {good: number; warning: number} {
+  if (override === undefined) {
+    return {good: defaultGood, warning: defaultWarning}
+  }
+  if (typeof override === 'number') {
+    return {good: override, warning: override}
+  }
+  if (higherIsBetter) {
+    const good =
+      override.warning ?? (override.error !== undefined ? Math.max(defaultGood, override.error) : defaultGood)
+    const warning = override.error ?? Math.min(defaultWarning, good)
+    return {good, warning: Math.min(good, warning)}
+  }
+  const warning =
+    override.error ?? (override.warning !== undefined ? Math.max(defaultWarning, override.warning) : defaultWarning)
+  const good = override.warning ?? Math.min(defaultGood, warning)
+  return {good: Math.min(good, warning), warning}
 }
 
 const frameBudgetGoodThreshold = (frameBudget: number): number => roundToTwoDecimals(frameBudget * 2)
@@ -261,13 +325,20 @@ export function evaluatePerformanceReport(
   const hasDomElements = metrics.domElements !== null && metrics.domElements > 0
   const collecting = options?.collecting ?? (observedFrames > 0 || hasDomElements || hasProfilers)
   const windowMs = options?.windowMs ?? 0
+  const budgets = options?.budgets
 
   for (const check of BROWSER_METRIC_CHECKS) {
     const value = reportMetrics[check.metric]
     if (value === null || value <= 0) continue
 
-    const good = resolveThreshold(check.good, frameBudget)
-    const warning = resolveThreshold(check.warning, frameBudget)
+    const defaultGood = resolveThreshold(check.good, frameBudget)
+    const defaultWarning = resolveThreshold(check.warning, frameBudget)
+    const {good, warning} = resolveBudgetBounds(
+      defaultGood,
+      defaultWarning,
+      budgets?.[check.metric],
+      check.higherIsBetter,
+    )
     const status = getStatusVariant(value, good, warning, check.higherIsBetter)
     if (status === 'warning' || status === 'error') {
       findings.push({
@@ -286,8 +357,14 @@ export function evaluatePerformanceReport(
       const value = reactMetrics[check.metric]
       if (typeof value !== 'number' || value <= 0) continue
 
-      const good = resolveThreshold(check.good, frameBudget)
-      const warning = resolveThreshold(check.warning, frameBudget)
+      const defaultGood = resolveThreshold(check.good, frameBudget)
+      const defaultWarning = resolveThreshold(check.warning, frameBudget)
+      const {good, warning} = resolveBudgetBounds(
+        defaultGood,
+        defaultWarning,
+        budgets?.[check.metric],
+        check.higherIsBetter,
+      )
       const status = getStatusVariant(value, good, warning, check.higherIsBetter)
       if (status === 'warning' || status === 'error') {
         findings.push({
@@ -328,6 +405,40 @@ export function evaluatePerformanceReport(
     metrics: reportMetrics,
     profilers,
     findings,
+  }
+}
+
+/**
+ * Produce a compact summary of a `PerformanceReport` by omitting bulky
+ * attribution details and per-commit lag histories without mutating the input.
+ */
+export function summarizePerformanceReport(report: PerformanceReport): PerformanceReportSummary {
+  const summaryMetrics: Partial<PerformanceReportMetrics> = {...report.metrics}
+  delete summaryMetrics.lastInteraction
+  delete summaryMetrics.slowestInteraction
+  delete summaryMetrics.interactionsByType
+  delete summaryMetrics.lastLoaf
+  delete summaryMetrics.worstLoaf
+  delete summaryMetrics.layoutShiftAttribution
+  delete summaryMetrics.scriptResources
+  delete summaryMetrics.elementTimings
+
+  const profilers: Record<string, ReactSummaryMetrics> = {}
+  for (const [profilerId, reactMetrics] of Object.entries(report.profilers)) {
+    const summaryReactMetrics: Partial<ReactMetrics> = {...reactMetrics}
+    delete summaryReactMetrics.commitLagHistory
+    profilers[profilerId] = summaryReactMetrics as ReactSummaryMetrics
+  }
+
+  return {
+    version: report.version,
+    detail: 'summary',
+    storyId: report.storyId,
+    status: report.status,
+    measurement: {...report.measurement},
+    metrics: summaryMetrics as PerformanceSummaryMetrics,
+    profilers,
+    findings: report.findings.map(finding => ({...finding})),
   }
 }
 

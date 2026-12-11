@@ -4,7 +4,7 @@ A Storybook addon that provides real-time performance monitoring for stories. It
 
 ## Installation
 
-Requires Storybook 11+ (`^11.0.0`) and Node 22.12+.
+Requires Storybook 11+ (`^11.0.0`) and Node 24+.
 
 ### Non-React projects (default)
 
@@ -78,10 +78,11 @@ import {
   evaluatePerformanceReport,
   getStoryMetrics,
   getStoryPerformanceReport,
+  summarizePerformanceReport,
 } from '@github-ui/storybook-addon-performance-panel/test'
 ```
 
-Use `enableHeadlessCollection()` / `disableHeadlessCollection()` to control background collection in automated runs, `getStoryMetrics()` to read the current `StoryMetricsSnapshot` (`{ storyId, metrics, profilers }`), `getStoryPerformanceReport()` to produce a v2 `PerformanceReport`, `evaluatePerformanceReport()` to evaluate findings against thresholds, and `formatPerformanceFindings()` to format findings for logs or assertions. Reports include `measurement` metadata (`collecting`, `observedFrames`, `windowMs`, `frameBudget`) and return `status: 'insufficient-data'` instead of a false `'passed'` when collectors were not running.
+Use `enableHeadlessCollection()` / `disableHeadlessCollection()` to control background collection in automated runs, `getStoryMetrics()` to read the current `StoryMetricsSnapshot` (`{ storyId, metrics, profilers }`), `getStoryPerformanceReport({ budgets })` to produce a v2 `PerformanceReport`, `evaluatePerformanceReport()` to evaluate findings against default or custom budgets, `summarizePerformanceReport()` to strip bulky attribution payloads for compact LLM/MCP output, and `formatPerformanceFindings()` to format findings for logs or assertions. Reports include `measurement` metadata (`collecting`, `observedFrames`, `windowMs`, `frameBudget`) and return `status: 'insufficient-data'` instead of a false `'passed'` when collectors were not running.
 
 ### Storybook 11 `afterEach` reporting and Vitest
 
@@ -96,13 +97,14 @@ context.reporting.addReport({
 })
 ```
 
-`@storybook/addon-vitest` captures these reports under `task.meta.reports`. Set `parameters: { performancePanel: { report: true, failOnError: true } }` to throw on error-threshold findings so CI pipelines and `@storybook/addon-mcp` `test-run` surface performance regressions.
+`@storybook/addon-vitest` captures these reports under `task.meta.reports`. Customize per-story or global thresholds with `parameters.performancePanel.budgets` (either a numeric hard error threshold or `{ warning, error }`) and set `failOnError: true` to throw on error-threshold findings so CI pipelines and `@storybook/addon-mcp` `test-run` surface performance regressions.
 
 ### Browser bridge for Playwright MCP and Chrome DevTools MCP
 
 The preview iframe exposes `window.__STORYBOOK_PERFORMANCE__` with:
 
-- `getReport()`: returns a structured v2 `PerformanceReport | null`
+- `getReport(options?)`: returns a structured v2 `PerformanceReport | null` (accepts optional `{ budgets }`)
+- `getSummaryReport(options?)`: returns a compact `PerformanceReportSummary | null` omitting bulky attribution arrays and `commitLagHistory` (accepts optional `{ budgets }`)
 - `getMetrics()`: returns the latest `StoryMetricsSnapshot | null` (`{ storyId, metrics, profilers }`)
 - `enableHeadlessCollection()` / `disableHeadlessCollection()`: toggles headless collection in the browser session
 
@@ -112,7 +114,7 @@ The preview iframe exposes `window.__STORYBOOK_PERFORMANCE__` with:
 
 ```
 GET /__performance-panel/report
-GET /__performance-panel/report?collectMs=1000&timeout=5000&reset=1&storyId=components-button--primary
+GET /__performance-panel/report?collectMs=1000&timeout=5000&reset=1&storyId=components-button--primary&detail=summary
 ```
 
 Query parameters:
@@ -121,10 +123,12 @@ Query parameters:
 - `timeout` (`100..10000`, default `2000`): maximum wait time in addition to `collectMs`
 - `reset` (`1` or `true`): reset accumulated metrics before collecting/evaluating
 - `storyId`: target a specific open preview tab matching the given story ID
+- `detail` (`full` | `summary`, default `full`): pass `summary` to omit bulky attribution arrays and `commitLagHistory`
 
 HTTP status codes:
 
-- `200`: evaluated v2 `PerformanceReport` JSON (check `status` for `'passed' | 'warning' | 'failed' | 'insufficient-data'`)
+- `200`: evaluated v2 `PerformanceReport` or `PerformanceReportSummary` JSON (check `status` for `'passed' | 'warning' | 'failed' | 'insufficient-data'`)
+- `403`: cross-site request blocked (`Sec-Fetch-Site: cross-site`)
 - `404`: no monitored story is currently active in preview
 - `409`: the story changed while collecting a windowed report (`reason: 'story-changed'`)
 - `503`: server channel unavailable or timed out waiting for preview response

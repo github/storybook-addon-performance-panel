@@ -1,6 +1,6 @@
 # Getting started
 
-Requires Storybook 11+ (`^11.0.0`) and Node 22.12+.
+Requires Storybook 11+ (`^11.0.0`) and Node 24+.
 
 ## Installation
 
@@ -121,14 +121,15 @@ import {
   evaluatePerformanceReport,
   getStoryMetrics,
   getStoryPerformanceReport,
+  summarizePerformanceReport,
 } from '@github-ui/storybook-addon-performance-panel/test'
 ```
 
-Enable headless collection in test setup, read live metrics with `getStoryMetrics()`, build a v2 report with `getStoryPerformanceReport()`, or evaluate threshold findings with `evaluatePerformanceReport()`.
+Enable headless collection in test setup, read live metrics with `getStoryMetrics()`, build a v2 report with `getStoryPerformanceReport({ budgets })`, create compact LLM-friendly summaries with `summarizePerformanceReport()`, or evaluate threshold findings with `evaluatePerformanceReport()`.
 
 ### Storybook 11 `afterEach` reporting and Vitest
 
-When headless collection is active or a story enables reporting via parameters, the addon attaches a structured v2 `PerformanceReport` during Storybook 11's `afterEach` hook via `context.reporting.addReport({ type: 'performance', version: 2, result, status })`. `@storybook/addon-vitest` stores these reports in `task.meta.reports`.
+When headless collection is active or a story enables reporting via parameters, the addon waits for 2 animation frames (plus optional `settleMs`) and attaches a structured v2 `PerformanceReport` during Storybook 11's `afterEach` hook via `context.reporting.addReport({ type: 'performance', version: 2, result, status })`. `@storybook/addon-vitest` stores these reports in `task.meta.reports`.
 
 ```ts
 export const HeavyList = meta.story({
@@ -136,6 +137,11 @@ export const HeavyList = meta.story({
     performancePanel: {
       report: true,
       failOnError: true,
+      settleMs: 100,
+      budgets: {
+        inpMs: { warning: 100, error: 200 },
+        reactPostMountMaxDuration: 12,
+      },
     },
   },
 })
@@ -145,11 +151,11 @@ Setting `failOnError: true` throws on error-threshold findings so CI pipelines a
 
 ### Browser bridge for Playwright MCP and Chrome DevTools MCP
 
-The preview iframe exposes `window.__STORYBOOK_PERFORMANCE__` with `getReport()`, `getMetrics()`, `enableHeadlessCollection()`, and `disableHeadlessCollection()`.
+The preview iframe exposes `window.__STORYBOOK_PERFORMANCE__` with `getReport(options?)`, `getSummaryReport(options?)`, `getMetrics()`, `enableHeadlessCollection()`, and `disableHeadlessCollection()`.
 
 ### Dev-server HTTP endpoint for live MCP / agent tooling
 
-Request `GET /__performance-panel/report` (with optional `?collectMs=<ms>&timeout=<ms>`) against the running Storybook dev server to fetch a live performance report over Storybook's server channel.
+Request `GET /__performance-panel/report` (with optional `?collectMs=<ms>&timeout=<ms>&reset=1&storyId=<id>&detail=summary|full`) against the running Storybook dev server to fetch a live performance report over Storybook's server channel. Cross-site browser requests (`Sec-Fetch-Site: cross-site`) are rejected with `403`.
 
 ## Element timing
 

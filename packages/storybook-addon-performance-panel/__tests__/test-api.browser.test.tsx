@@ -178,12 +178,13 @@ describe('v2 test API, headless collection, React profiler composition, and repo
   })
 
   describe('globalThis.__STORYBOOK_PERFORMANCE__', () => {
-    it('exposes getMetrics, getReport, enableHeadlessCollection, and disableHeadlessCollection', () => {
+    it('exposes getMetrics, getReport, getSummaryReport, enableHeadlessCollection, and disableHeadlessCollection', () => {
       const bridge = globalThis.__STORYBOOK_PERFORMANCE__
       expect(bridge).toBeDefined()
       expect(Object.isFrozen(bridge)).toBe(true)
       expect(typeof bridge?.getMetrics).toBe('function')
       expect(typeof bridge?.getReport).toBe('function')
+      expect(typeof bridge?.getSummaryReport).toBe('function')
       expect(typeof bridge?.enableHeadlessCollection).toBe('function')
       expect(typeof bridge?.disableHeadlessCollection).toBe('function')
 
@@ -194,6 +195,28 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       expect(previewCore.getActiveCore()?.manager.isRunning).toBe(true)
       expect(bridge?.getMetrics()?.storyId).toBe('bridge--story')
       expect(bridge?.getReport()).toMatchObject({version: 2, storyId: 'bridge--story'})
+
+      previewCore.getActiveCore()?.manager.reportRender({
+        profilerId: 'Story(bridge--story)',
+        storyId: 'bridge--story',
+        phase: 'update',
+        actualDuration: 8,
+        baseDuration: 8,
+        startTime: 10,
+        commitTime: 18,
+      })
+
+      const summary = bridge?.getSummaryReport()
+      expect(summary).toMatchObject({version: 2, detail: 'summary', storyId: 'bridge--story'})
+      expect(summary ? 'lastInteraction' in summary.metrics : true).toBe(false)
+      expect(summary ? 'commitLagHistory' in (summary.profilers['Story(bridge--story)'] ?? {}) : true).toBe(false)
+
+      // Programmatic budgets override works on both getReport() and getSummaryReport()
+      const strictSummary = bridge?.getSummaryReport({budgets: {reactPostMountMaxDuration: 5}})
+      expect(strictSummary?.status).toBe('failed')
+      expect(strictSummary?.findings).toEqual([
+        expect.objectContaining({metric: 'reactPostMountMaxDuration', status: 'error', threshold: 5}),
+      ])
 
       bridge?.disableHeadlessCollection()
       expect(previewCore.getActiveCore()?.manager.isRunning).toBe(false)
@@ -335,6 +358,99 @@ describe('v2 test API, headless collection, React profiler composition, and repo
           type: 'performance',
           version: 2,
           status: 'failed',
+        }),
+      )
+    })
+
+    it('honors parameters.performancePanel.budgets in afterEachPerformanceReport and getStoryPerformanceReport()', async () => {
+      // Tighter custom budget triggers failOnError on a value that passes default thresholds
+      const strictAddReport = vi.fn()
+      const strictStoryId = 'after-each--budget-strict'
+      const strictCtx = makeCtx({
+        id: strictStoryId,
+        parameters: {
+          performancePanel: {
+            report: true,
+            failOnError: true,
+            budgets: {reactPostMountMaxDuration: 5},
+          },
+        },
+      })
+      withPerformanceMonitor(() => '<div />', strictCtx)
+
+      previewCore.getActiveCore()?.manager.reportRender({
+        profilerId: `Story(${strictStoryId})`,
+        storyId: strictStoryId,
+        phase: 'update',
+        actualDuration: 7,
+        baseDuration: 7,
+        startTime: 10,
+        commitTime: 17,
+      })
+
+      const strictReport = getStoryPerformanceReport()
+      expect(strictReport?.status).toBe('failed')
+      expect(strictReport?.findings).toEqual([
+        expect.objectContaining({metric: 'reactPostMountMaxDuration', status: 'error', threshold: 5}),
+      ])
+
+      // Programmatic override on getStoryPerformanceReport() can relax the story budget
+      expect(getStoryPerformanceReport({budgets: {reactPostMountMaxDuration: 10}})?.status).toBe('passed')
+
+      await expect(
+        afterEachPerformanceReport({
+          ...strictCtx,
+          reporting: {addReport: strictAddReport},
+        } as unknown as AfterEachContext),
+      ).rejects.toThrow(strictReport ? formatPerformanceFindings(strictReport) : '')
+
+      expect(strictAddReport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'performance',
+          version: 2,
+          status: 'failed',
+        }),
+      )
+
+      // Relaxed custom budget lets a value above the default error threshold pass without throwing
+      const relaxedAddReport = vi.fn()
+      const relaxedStoryId = 'after-each--budget-relaxed'
+      const relaxedCtx = makeCtx({
+        id: relaxedStoryId,
+        parameters: {
+          performancePanel: {
+            report: true,
+            failOnError: true,
+            budgets: {reactPostMountMaxDuration: 50, slowReactUpdates: 10},
+          },
+        },
+      })
+      withPerformanceMonitor(() => '<div />', relaxedCtx)
+
+      previewCore.getActiveCore()?.manager.reportRender({
+        profilerId: `Story(${relaxedStoryId})`,
+        storyId: relaxedStoryId,
+        phase: 'update',
+        actualDuration: 28,
+        baseDuration: 28,
+        startTime: 10,
+        commitTime: 38,
+      })
+
+      expect(getStoryPerformanceReport()?.status).toBe('passed')
+
+      await expect(
+        afterEachPerformanceReport({
+          ...relaxedCtx,
+          reporting: {addReport: relaxedAddReport},
+        } as unknown as AfterEachContext),
+      ).resolves.toBeUndefined()
+
+      expect(relaxedAddReport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'performance',
+          version: 2,
+          status: 'passed',
         }),
       )
     })

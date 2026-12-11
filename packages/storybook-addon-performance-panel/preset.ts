@@ -15,6 +15,11 @@ import {randomUUID} from 'crypto'
 import {dirname, join} from 'path'
 import {fileURLToPath} from 'url'
 
+import {
+  type PerformanceReport,
+  type PerformanceReportDetail,
+  summarizePerformanceReport,
+} from './core/performance-report'
 import {PERF_EVENTS} from './core/performance-types'
 
 /** Dev-server HTTP endpoint that returns the live story's evaluated `PerformanceReport`. */
@@ -40,6 +45,7 @@ export interface ServerChannelLike {
 /** Minimal structural HTTP request interface compatible with Node `IncomingMessage`. */
 export interface ServerRequestLike {
   url?: string
+  headers?: Record<string, string | string[] | undefined>
   on?: (event: string, listener: () => void) => void
   off?: (event: string, listener: () => void) => void
   removeListener?: (event: string, listener: () => void) => void
@@ -70,6 +76,35 @@ function parseClampedInt(raw: string | null, fallback: number, min: number, max:
   return Math.max(min, Math.min(max, Math.round(parsed)))
 }
 
+function isCrossSiteRequest(headers: ServerRequestLike['headers']): boolean {
+  if (!headers) return false
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() !== 'sec-fetch-site') continue
+    if (Array.isArray(value)) {
+      if (value.some(entry => entry.trim().toLowerCase() === 'cross-site')) return true
+    } else if (typeof value === 'string' && value.trim().toLowerCase() === 'cross-site') {
+      return true
+    }
+  }
+  return false
+}
+
+function isPerformanceReport(value: unknown): value is PerformanceReport {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as Record<string, unknown>
+  return (
+    candidate.version === 2 &&
+    typeof candidate.storyId === 'string' &&
+    typeof candidate.metrics === 'object' &&
+    candidate.metrics !== null &&
+    typeof candidate.profilers === 'object' &&
+    candidate.profilers !== null &&
+    typeof candidate.measurement === 'object' &&
+    candidate.measurement !== null &&
+    Array.isArray(candidate.findings)
+  )
+}
+
 function isMatchingReportResponse(
   payload: unknown,
   requestId: string,
@@ -86,6 +121,12 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
   return (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     res.setHeader('Cache-Control', 'no-store')
+
+    if (isCrossSiteRequest(req.headers)) {
+      res.statusCode = 403
+      res.end(JSON.stringify({error: 'Cross-site requests to the performance report endpoint are not allowed'}))
+      return
+    }
 
     const channel = getChannel()
     if (!channel) {
@@ -111,6 +152,7 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
     const reset = resetParam === '1' || resetParam === 'true'
     const rawStoryId = parsedUrl.searchParams.get('storyId')?.trim()
     const storyId = rawStoryId !== undefined && rawStoryId.length > 0 ? rawStoryId : undefined
+    const detail: PerformanceReportDetail = parsedUrl.searchParams.get('detail') === 'summary' ? 'summary' : 'full'
 
     const requestId = randomUUID()
     let settled = false
@@ -156,7 +198,11 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
       if (storyId && typeof payload.storyId === 'string' && payload.storyId !== storyId) return
 
       if (payload.report !== null && payload.report !== undefined) {
-        finish(200, payload.report)
+        const body =
+          detail === 'summary' && isPerformanceReport(payload.report)
+            ? summarizePerformanceReport(payload.report)
+            : payload.report
+        finish(200, body)
         return
       }
 

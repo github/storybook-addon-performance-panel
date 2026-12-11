@@ -1,6 +1,6 @@
 import {defineConfig, type UserConfig} from 'tsdown'
 
-const NODE_TARGET = 'node22.12' // Minimum Node version supported by Storybook 11
+const NODE_TARGET = 'node24' // Minimum Node version (Node 24+)
 const isWatch = process.argv.includes('--watch')
 
 export default defineConfig(async () => {

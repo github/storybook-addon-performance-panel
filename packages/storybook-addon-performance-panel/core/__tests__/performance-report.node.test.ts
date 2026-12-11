@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest'
 
-import {evaluatePerformanceReport, formatPerformanceFindings} from '../performance-report'
+import {evaluatePerformanceReport, formatPerformanceFindings, summarizePerformanceReport} from '../performance-report'
 import {DEFAULT_METRICS, type PerformanceMetrics, type ReactMetrics, THRESHOLDS} from '../performance-types'
 
 function makeMetrics(overrides: Partial<PerformanceMetrics> = {}): PerformanceMetrics {
@@ -442,6 +442,285 @@ describe('evaluatePerformanceReport', () => {
 
     const passedReport = evaluatePerformanceReport('story--passed', makeMetrics({fps: 60, observedFrameIntervals: 10}))
     expect(passedReport.status).toBe('passed')
+  })
+
+  it('supports numeric budget overrides for lower-is-better, higher-is-better, frameBudget-scaled, and React metrics', () => {
+    // inpMs: 100 -> 100 passes, 101 fails with threshold 100 (no warning band)
+    const inpPass = evaluatePerformanceReport(
+      'story--budget-inp-pass',
+      makeMetrics({fps: 60, observedFrameIntervals: 10, inpMs: 100}),
+      {},
+      {budgets: {inpMs: 100}},
+    )
+    expect(inpPass.status).toBe('passed')
+    expect(inpPass.findings).toEqual([])
+
+    const inpFail = evaluatePerformanceReport(
+      'story--budget-inp-fail',
+      makeMetrics({fps: 60, observedFrameIntervals: 10, inpMs: 101}),
+      {},
+      {budgets: {inpMs: 100}},
+    )
+    expect(inpFail.status).toBe('failed')
+    expect(inpFail.findings).toEqual([
+      expect.objectContaining({metric: 'inpMs', value: 101, status: 'error', threshold: 100}),
+    ])
+
+    // fps: 45 (higher is better) -> 45 passes, 44 fails with threshold 45
+    const fpsPass = evaluatePerformanceReport(
+      'story--budget-fps-pass',
+      makeMetrics({fps: 45, observedFrameIntervals: 10}),
+      {},
+      {budgets: {fps: 45}},
+    )
+    expect(fpsPass.status).toBe('passed')
+
+    const fpsFail = evaluatePerformanceReport(
+      'story--budget-fps-fail',
+      makeMetrics({fps: 44, observedFrameIntervals: 10}),
+      {},
+      {budgets: {fps: 45}},
+    )
+    expect(fpsFail.status).toBe('failed')
+    expect(fpsFail.findings).toEqual([
+      expect.objectContaining({metric: 'fps', value: 44, status: 'error', threshold: 45}),
+    ])
+
+    // maxFrameTime: 100 overrides dynamic frameBudget * 2 / * 4 scaling
+    const frameTimePass = evaluatePerformanceReport(
+      'story--budget-frame-pass',
+      makeMetrics({fps: 60, frameBudget: 16.67, maxFrameTime: 90, observedFrameIntervals: 10}),
+      {},
+      {budgets: {maxFrameTime: 100}},
+    )
+    expect(frameTimePass.status).toBe('passed')
+
+    const frameTimeFail = evaluatePerformanceReport(
+      'story--budget-frame-fail',
+      makeMetrics({fps: 60, frameBudget: 16.67, maxFrameTime: 105, observedFrameIntervals: 10}),
+      {},
+      {budgets: {maxFrameTime: 100}},
+    )
+    expect(frameTimeFail.status).toBe('failed')
+    expect(frameTimeFail.findings).toEqual([
+      expect.objectContaining({metric: 'maxFrameTime', value: 105, status: 'error', threshold: 100}),
+    ])
+
+    // React metric override: reactRenderCount: 5
+    const reactFail = evaluatePerformanceReport(
+      'story--budget-react-fail',
+      makeMetrics({fps: 60, observedFrameIntervals: 10}),
+      {'Story(story--budget-react-fail)': makeReactMetrics({reactRenderCount: 6})},
+      {budgets: {reactRenderCount: 5}},
+    )
+    expect(reactFail.status).toBe('failed')
+    expect(reactFail.findings).toEqual([
+      expect.objectContaining({
+        metric: 'reactRenderCount',
+        value: 6,
+        status: 'error',
+        threshold: 5,
+        profilerId: 'Story(story--budget-react-fail)',
+      }),
+    ])
+  })
+
+  it('supports partial and full {warning, error} budget overrides', () => {
+    // Full lower-is-better: {warning: 80, error: 150}
+    const fullPass = evaluatePerformanceReport(
+      'story--budget-full-pass',
+      makeMetrics({fps: 60, observedFrameIntervals: 10, inpMs: 80}),
+      {},
+      {budgets: {inpMs: {warning: 80, error: 150}}},
+    )
+    expect(fullPass.status).toBe('passed')
+
+    const fullWarn = evaluatePerformanceReport(
+      'story--budget-full-warn',
+      makeMetrics({fps: 60, observedFrameIntervals: 10, inpMs: 100}),
+      {},
+      {budgets: {inpMs: {warning: 80, error: 150}}},
+    )
+    expect(fullWarn.status).toBe('warning')
+    expect(fullWarn.findings).toEqual([
+      expect.objectContaining({metric: 'inpMs', value: 100, status: 'warning', threshold: 80}),
+    ])
+
+    const fullErr = evaluatePerformanceReport(
+      'story--budget-full-err',
+      makeMetrics({fps: 60, observedFrameIntervals: 10, inpMs: 160}),
+      {},
+      {budgets: {inpMs: {warning: 80, error: 150}}},
+    )
+    expect(fullErr.status).toBe('failed')
+    expect(fullErr.findings).toEqual([
+      expect.objectContaining({metric: 'inpMs', value: 160, status: 'error', threshold: 150}),
+    ])
+
+    // Partial error tighter than default good (default inpMs good=200, warning=500)
+    const tighterPass = evaluatePerformanceReport(
+      'story--budget-tighter-pass',
+      makeMetrics({fps: 60, observedFrameIntervals: 10, inpMs: 100}),
+      {},
+      {budgets: {inpMs: {error: 100}}},
+    )
+    expect(tighterPass.status).toBe('passed')
+
+    const tighterErr = evaluatePerformanceReport(
+      'story--budget-tighter-err',
+      makeMetrics({fps: 60, observedFrameIntervals: 10, inpMs: 101}),
+      {},
+      {budgets: {inpMs: {error: 100}}},
+    )
+    expect(tighterErr.status).toBe('failed')
+    expect(tighterErr.findings).toEqual([
+      expect.objectContaining({metric: 'inpMs', value: 101, status: 'error', threshold: 100}),
+    ])
+
+    // Partial error looser than default warning (good stays 200, warning moves to 800)
+    const looserWarn = evaluatePerformanceReport(
+      'story--budget-looser-warn',
+      makeMetrics({fps: 60, observedFrameIntervals: 10, inpMs: 300}),
+      {},
+      {budgets: {inpMs: {error: 800}}},
+    )
+    expect(looserWarn.status).toBe('warning')
+    expect(looserWarn.findings).toEqual([
+      expect.objectContaining({metric: 'inpMs', value: 300, status: 'warning', threshold: 200}),
+    ])
+
+    const looserErr = evaluatePerformanceReport(
+      'story--budget-looser-err',
+      makeMetrics({fps: 60, observedFrameIntervals: 10, inpMs: 801}),
+      {},
+      {budgets: {inpMs: {error: 800}}},
+    )
+    expect(looserErr.status).toBe('failed')
+    expect(looserErr.findings).toEqual([
+      expect.objectContaining({metric: 'inpMs', value: 801, status: 'error', threshold: 800}),
+    ])
+
+    // Higher-is-better {warning: 50, error: 30} for fps
+    const fpsPass = evaluatePerformanceReport(
+      'story--budget-fps-obj-pass',
+      makeMetrics({fps: 50, observedFrameIntervals: 10}),
+      {},
+      {budgets: {fps: {warning: 50, error: 30}}},
+    )
+    expect(fpsPass.status).toBe('passed')
+
+    const fpsWarn = evaluatePerformanceReport(
+      'story--budget-fps-obj-warn',
+      makeMetrics({fps: 40, observedFrameIntervals: 10}),
+      {},
+      {budgets: {fps: {warning: 50, error: 30}}},
+    )
+    expect(fpsWarn.status).toBe('warning')
+    expect(fpsWarn.findings).toEqual([
+      expect.objectContaining({metric: 'fps', value: 40, status: 'warning', threshold: 50}),
+    ])
+
+    const fpsErr = evaluatePerformanceReport(
+      'story--budget-fps-obj-err',
+      makeMetrics({fps: 25, observedFrameIntervals: 10}),
+      {},
+      {budgets: {fps: {warning: 50, error: 30}}},
+    )
+    expect(fpsErr.status).toBe('failed')
+    expect(fpsErr.findings).toEqual([
+      expect.objectContaining({metric: 'fps', value: 25, status: 'error', threshold: 30}),
+    ])
+  })
+})
+
+describe('summarizePerformanceReport', () => {
+  it('strips bulky attribution fields and commitLagHistory without mutating the source report', () => {
+    const interaction = {
+      eventType: 'click',
+      duration: 240,
+      inputDelay: 20,
+      processingTime: 180,
+      presentationDelay: 40,
+      targetSelector: 'button.primary',
+    }
+    const loaf = {
+      duration: 85,
+      blockingDuration: 35,
+      renderStart: 50,
+      styleAndLayoutStart: 60,
+      scriptCount: 1,
+      forcedStyleAndLayoutDuration: 12,
+      topScript: null,
+    }
+    const sourceReport = evaluatePerformanceReport(
+      'components-table--virtualized',
+      makeMetrics({
+        fps: 58,
+        observedFrameIntervals: 40,
+        inpMs: 240,
+        lastInteraction: interaction,
+        slowestInteraction: interaction,
+        interactionsByType: {click: 3},
+        lastLoaf: loaf,
+        worstLoaf: loaf,
+        layoutShiftAttribution: [{startTime: 1200, score: 0.05, sources: []}],
+        scriptResources: [{url: 'https://example.test/app.js', initiatorType: 'script', startTime: 10, duration: 45}],
+        elementTimings: [
+          {
+            identifier: 'hero',
+            renderTime: 120,
+            rawRenderTime: 120,
+            loadTime: 100,
+            rawLoadTime: 100,
+            selector: 'img.hero',
+            tagName: 'IMG',
+            url: '',
+          },
+        ],
+      }),
+      {
+        'Story(components-table--virtualized)': makeReactMetrics({
+          reactRenderCount: 4,
+          reactMountCount: 1,
+          maxCommitLag: 12,
+          commitLagHistory: [4, 8, 12],
+        }),
+      },
+      {collecting: true, windowMs: 500},
+    )
+
+    const summary = summarizePerformanceReport(sourceReport)
+
+    expect(summary.version).toBe(2)
+    expect(summary.detail).toBe('summary')
+    expect(summary.storyId).toBe(sourceReport.storyId)
+    expect(summary.status).toBe(sourceReport.status)
+    expect(summary.measurement).toEqual(sourceReport.measurement)
+    expect(summary.findings).toEqual(sourceReport.findings)
+    expect(summary.metrics.fps).toBe(58)
+    expect(summary.metrics.inpMs).toBe(240)
+
+    const strippedMetricKeys = [
+      'lastInteraction',
+      'slowestInteraction',
+      'interactionsByType',
+      'lastLoaf',
+      'worstLoaf',
+      'layoutShiftAttribution',
+      'scriptResources',
+      'elementTimings',
+    ]
+    for (const key of strippedMetricKeys) {
+      expect(key in summary.metrics).toBe(false)
+      expect(key in sourceReport.metrics).toBe(true)
+    }
+
+    const profilerKey = 'Story(components-table--virtualized)'
+    expect(summary.profilers[profilerKey]).toBeDefined()
+    expect(summary.profilers[profilerKey]?.reactRenderCount).toBe(4)
+    expect(summary.profilers[profilerKey]?.maxCommitLag).toBe(12)
+    expect('commitLagHistory' in (summary.profilers[profilerKey] ?? {})).toBe(false)
+    expect(sourceReport.profilers[profilerKey]?.commitLagHistory).toEqual([4, 8, 12])
   })
 })
 

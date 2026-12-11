@@ -3,7 +3,8 @@ import {dirname, join} from 'path'
 import {fileURLToPath} from 'url'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {PERF_EVENTS} from '../core/performance-types'
+import {evaluatePerformanceReport} from '../core/performance-report'
+import {DEFAULT_METRICS, PERF_EVENTS} from '../core/performance-types'
 import {
   createReportMiddleware,
   experimental_devServer,
@@ -28,10 +29,12 @@ class FakeServerChannel extends EventEmitter implements ServerChannelLike {
 
 class FakeRequest extends EventEmitter implements ServerRequestLike {
   url: string | undefined
+  headers: Record<string, string | string[] | undefined> | undefined
 
-  constructor(url?: string) {
+  constructor(url?: string, headers?: Record<string, string | string[] | undefined>) {
     super()
     this.url = url
+    this.headers = headers
   }
 }
 
@@ -421,6 +424,121 @@ describe('preset', () => {
         vi.advanceTimersByTime(10_000)
       }).not.toThrow()
       expect(res.endCalls).toBe(0)
+    })
+
+    it('rejects Sec-Fetch-Site: cross-site requests with 403 without emitting REQUEST_REPORT', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+
+      for (const headers of [
+        {'sec-fetch-site': 'cross-site'},
+        {'Sec-Fetch-Site': 'Cross-Site'},
+        {'sec-fetch-site': ['same-origin', 'cross-site']},
+      ]) {
+        const req = new FakeRequest(PERFORMANCE_REPORT_ENDPOINT, headers)
+        const res = createFakeResponse()
+
+        handler(req, res)
+
+        expect(res.statusCode).toBe(403)
+        expect(res.headers['cache-control']).toBe('no-store')
+        expect(res.headers['content-type']).toContain('application/json')
+        expect(res.json()).toEqual({error: 'Cross-site requests to the performance report endpoint are not allowed'})
+      }
+
+      expect(channel.emitted).toEqual([])
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
+    })
+
+    it('allows same-origin, none, and omitted Sec-Fetch-Site headers to proceed normally', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+
+      for (const headers of [{'sec-fetch-site': 'same-origin'}, {'Sec-Fetch-Site': 'none'}, undefined]) {
+        const req = new FakeRequest(PERFORMANCE_REPORT_ENDPOINT, headers)
+        const res = createFakeResponse()
+
+        handler(req, res)
+
+        const {requestId} = getLastReportRequest(channel)
+        const report = {version: 2, storyId: 'button--primary', status: 'passed', findings: []}
+        channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report})
+
+        expect(res.statusCode).toBe(200)
+        expect(res.json()).toEqual(report)
+      }
+    })
+
+    it('returns a summarized report for ?detail=summary and full report for default / ?detail=full', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+
+      const fullReport = evaluatePerformanceReport(
+        'components-button--primary',
+        {
+          ...DEFAULT_METRICS,
+          fps: 60,
+          observedFrameIntervals: 30,
+          interactionsByType: {click: 2},
+          layoutShiftAttribution: [{startTime: 500, score: 0.01, sources: []}],
+          scriptResources: [{url: 'https://example.test/main.js', initiatorType: 'script', startTime: 0, duration: 10}],
+        },
+        {
+          'Story(components-button--primary)': {
+            reactRenderCount: 2,
+            reactMountCount: 1,
+            reactMountDuration: 5,
+            reactPostMountUpdateCount: 1,
+            reactPostMountMaxDuration: 3,
+            nestedUpdateCount: 0,
+            slowReactUpdates: 0,
+            reactUpdateDurations: [3],
+            totalBaseDuration: 8,
+            maxCommitLag: 4,
+            commitLagHistory: [2, 4],
+            memoizationEfficiency: 1,
+            totalActualDuration: 8,
+          },
+        },
+      )
+
+      // ?detail=summary strips attribution fields and commitLagHistory and sets detail: 'summary'
+      const summaryRes = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?detail=summary`), summaryRes)
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId: getLastReportRequest(channel).requestId,
+        report: fullReport,
+      })
+
+      expect(summaryRes.statusCode).toBe(200)
+      const summaryBody = summaryRes.json() as Record<string, unknown>
+      expect(summaryBody.detail).toBe('summary')
+      expect(summaryBody.version).toBe(2)
+      const summaryMetrics = summaryBody.metrics as Record<string, unknown>
+      expect('interactionsByType' in summaryMetrics).toBe(false)
+      expect('layoutShiftAttribution' in summaryMetrics).toBe(false)
+      expect('scriptResources' in summaryMetrics).toBe(false)
+      expect('lastInteraction' in summaryMetrics).toBe(false)
+      expect('slowestInteraction' in summaryMetrics).toBe(false)
+      expect('lastLoaf' in summaryMetrics).toBe(false)
+      expect('worstLoaf' in summaryMetrics).toBe(false)
+      expect('elementTimings' in summaryMetrics).toBe(false)
+      const summaryProfilers = summaryBody.profilers as Record<string, Record<string, unknown>>
+      expect('commitLagHistory' in (summaryProfilers['Story(components-button--primary)'] ?? {})).toBe(false)
+      expect(summaryProfilers['Story(components-button--primary)']?.reactRenderCount).toBe(2)
+
+      // Default and ?detail=full return the full report intact
+      for (const url of [PERFORMANCE_REPORT_ENDPOINT, `${PERFORMANCE_REPORT_ENDPOINT}?detail=full`]) {
+        const fullRes = createFakeResponse()
+        handler(new FakeRequest(url), fullRes)
+        channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+          requestId: getLastReportRequest(channel).requestId,
+          report: fullReport,
+        })
+
+        expect(fullRes.statusCode).toBe(200)
+        expect(fullRes.json()).toEqual(fullReport)
+      }
     })
   })
 })
