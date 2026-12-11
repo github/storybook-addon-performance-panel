@@ -421,6 +421,52 @@ describe('CollectorManager', () => {
       expect(metrics).toHaveProperty('memoryDeltaMB')
     })
 
+    it('samples current heap memory while running without calling updateSparklineData()', () => {
+      const perf = performance as Performance & {
+        memory?: {usedJSHeapSize: number; totalJSHeapSize: number; jsHeapSizeLimit: number}
+      }
+      const originalDescriptor = Object.getOwnPropertyDescriptor(perf, 'memory')
+      const setHeapMB = (mb: number) => {
+        Object.defineProperty(perf, 'memory', {
+          value: {
+            usedJSHeapSize: mb * 1024 * 1024,
+            totalJSHeapSize: 200 * 1024 * 1024,
+            jsHeapSizeLimit: 400 * 1024 * 1024,
+          },
+          configurable: true,
+        })
+      }
+
+      try {
+        setHeapMB(50)
+        vi.spyOn(performance, 'now').mockReturnValue(0)
+        manager.start()
+
+        setHeapMB(65)
+        vi.spyOn(performance, 'now').mockReturnValue(1_000)
+
+        const metrics = manager.computeMetrics()
+        expect(metrics.memoryUsedMB).toBe(65)
+        expect(metrics.peakMemoryMB).toBe(65)
+        expect(metrics.memoryDeltaMB).toBe(15)
+        expect(metrics.gcPressure).toBe(15)
+        expect(metrics.memoryHistory).toEqual([])
+
+        // Does not sample when stopped
+        manager.stop()
+        setHeapMB(80)
+        const stoppedMetrics = manager.computeMetrics()
+        expect(stoppedMetrics.memoryUsedMB).toBe(65)
+        expect(stoppedMetrics.peakMemoryMB).toBe(65)
+      } finally {
+        if (originalDescriptor) {
+          Object.defineProperty(perf, 'memory', originalDescriptor)
+        } else {
+          delete perf.memory
+        }
+      }
+    })
+
     it('includes React render metrics', () => {
       manager.start()
       manager.reportRender(createRenderInfo({phase: 'mount', actualDuration: 10}))

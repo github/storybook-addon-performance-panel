@@ -195,6 +195,10 @@ function waitForAnimationFrames(count: number): Promise<void> {
   })
 }
 
+function isTestRunnerContext(): boolean {
+  return isHeadlessCollectionEnabled() || '__vitest_worker__' in globalThis || '__vitest_browser_runner__' in globalThis
+}
+
 /**
  * Storybook `afterEach` hook that evaluates the active story's performance
  * metrics and attaches a structured `performance` report via
@@ -234,7 +238,7 @@ export async function afterEachPerformanceReport(context: StoryContext): Promise
     })
   }
 
-  if (params?.failOnError && report.status === 'failed') {
+  if (params?.failOnError && report.status === 'failed' && isTestRunnerContext()) {
     throw new Error(formatPerformanceFindings(report))
   }
 }

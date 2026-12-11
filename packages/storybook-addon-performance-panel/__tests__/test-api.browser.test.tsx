@@ -29,6 +29,12 @@ const {disableHeadlessCollection, enableHeadlessCollection, getStoryMetrics, get
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
+const NEUTRAL_FRAME_BUDGETS = {
+  fps: 0,
+  maxFrameTime: 10_000,
+  inferredDroppedFrames: 10_000,
+}
+
 type DecoratorContext = Parameters<typeof withPerformanceMonitor>[1]
 type AfterEachContext = Parameters<typeof afterEachPerformanceReport>[0]
 
@@ -255,7 +261,10 @@ describe('v2 test API, headless collection, React profiler composition, and repo
     it('attaches a version 2 performance report with measurement metadata after settling frames when headless collection is enabled', async () => {
       enableHeadlessCollection()
       const addReport = vi.fn()
-      const ctx = makeCtx({id: 'after-each--headless'})
+      const ctx = makeCtx({
+        id: 'after-each--headless',
+        parameters: {performancePanel: {budgets: NEUTRAL_FRAME_BUDGETS}},
+      })
       withPerformanceMonitor(() => '<div />', ctx)
 
       await afterEachPerformanceReport({
@@ -289,7 +298,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       const addReport = vi.fn()
       const ctx = makeCtx({
         id: 'after-each--param-report',
-        parameters: {performancePanel: {report: true, settleMs: 25}},
+        parameters: {performancePanel: {report: true, settleMs: 25, budgets: NEUTRAL_FRAME_BUDGETS}},
       })
       withPerformanceMonitor(() => '<div />', ctx)
 
@@ -343,7 +352,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       const storyId = 'after-each--fail-on-error'
       const ctx = makeCtx({
         id: storyId,
-        parameters: {performancePanel: {report: true, failOnError: true}},
+        parameters: {performancePanel: {report: true, failOnError: true, budgets: NEUTRAL_FRAME_BUDGETS}},
       })
       withPerformanceMonitor(() => '<div />', ctx)
 
@@ -387,7 +396,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
           performancePanel: {
             report: true,
             failOnError: true,
-            budgets: {reactPostMountMaxDuration: 5},
+            budgets: {...NEUTRAL_FRAME_BUDGETS, reactPostMountMaxDuration: 5},
           },
         },
       })
@@ -446,7 +455,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
           performancePanel: {
             report: true,
             failOnError: true,
-            budgets: {reactPostMountMaxDuration: 50, slowReactUpdates: 10},
+            budgets: {...NEUTRAL_FRAME_BUDGETS, reactPostMountMaxDuration: 50, slowReactUpdates: 10},
           },
         },
       })
@@ -537,7 +546,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
     })
 
     it('acquires a temporary channel lease for collectMs, handles two concurrent requests cleanly, and stops collection afterward', () => {
-      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'performance']})
 
       const storyId = 'rpc--concurrent-collect'
       withPerformanceMonitor(() => '<div />', makeCtx({id: storyId}))
@@ -636,6 +645,46 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       expect(core.manager.isRunning).toBe(true)
     })
 
+    it('reports elapsed collection windowMs when already running without reset', () => {
+      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'performance']})
+
+      const storyId = 'rpc--elapsed-window'
+      enableHeadlessCollection()
+      withPerformanceMonitor(() => '<div />', makeCtx({id: storyId}))
+      const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
+
+      vi.advanceTimersByTime(2_000)
+
+      mockChannel.emit.mockClear()
+      handleRequestReport({requestId: 'req-immediate-running', collectMs: 0})
+      expect(getReportResponses()).toEqual([
+        {
+          requestId: 'req-immediate-running',
+          storyId,
+          report: expect.objectContaining({
+            version: 2,
+            storyId,
+            measurement: expect.objectContaining({collecting: true, windowMs: 2_000}) as unknown,
+          }) as unknown,
+        },
+      ])
+
+      mockChannel.emit.mockClear()
+      handleRequestReport({requestId: 'req-no-reset-collect', collectMs: 500})
+      vi.advanceTimersByTime(500)
+      expect(getReportResponses()).toEqual([
+        {
+          requestId: 'req-no-reset-collect',
+          storyId,
+          report: expect.objectContaining({
+            version: 2,
+            storyId,
+            measurement: expect.objectContaining({collecting: true, windowMs: 2_500}) as unknown,
+          }) as unknown,
+        },
+      ])
+    })
+
     it('emits reason: story-changed immediately for pending report requests when stop() is called', () => {
       vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
 
@@ -682,14 +731,15 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       expect(getReportResponses()).toEqual([{requestId: 'req-disabled', report: null, reason: 'no-active-story'}])
     })
 
-    it('clears activeCore on docs mode transitions (docsRendered, docsPrepared, setCurrentStory viewMode: docs)', () => {
+    it('clears activeCore on docs mode transitions (docsPrepared, setCurrentStory viewMode: docs) without listening to docsRendered', () => {
       for (const [eventName, payload] of [
-        ['docsRendered', undefined],
         ['docsPrepared', undefined],
         ['setCurrentStory', {storyId: 'docs--page', viewMode: 'docs'}],
       ] as const) {
         withPerformanceMonitor(() => '<div />', makeCtx({id: `rpc--before-${eventName}`}))
         expect(getStoryMetrics()?.storyId).toBe(`rpc--before-${eventName}`)
+
+        expect(mockChannel.on).not.toHaveBeenCalledWith('docsRendered', expect.any(Function))
 
         const handleSetCurrentStory = getLatestChannelHandler('setCurrentStory')
         // Staying in story viewMode or omitting viewMode must NOT clear activeCore
@@ -728,6 +778,17 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       handleRequestReport({requestId: 'req-docs-decorator', collectMs: 0})
 
       expect(getReportResponses()).toEqual([{requestId: 'req-docs-decorator', report: null, reason: 'no-active-story'}])
+    })
+
+    it('installPreviewReportListener registers REQUEST_REPORT before any story decorator runs', () => {
+      expect(previewCore.getActiveCore()).toBeNull()
+      previewCore.installPreviewReportListener()
+
+      const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
+      mockChannel.emit.mockClear()
+      handleRequestReport({requestId: 'req-direct-docs', collectMs: 0})
+
+      expect(getReportResponses()).toEqual([{requestId: 'req-direct-docs', report: null, reason: 'no-active-story'}])
     })
   })
 })

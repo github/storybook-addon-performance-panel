@@ -34,6 +34,12 @@ const MIN_COLLECT_MS = 0
 const MAX_COLLECT_MS = 5_000
 const NULL_GRACE_MS = 150
 
+const FAILURE_PRIORITY = {
+  NO_ACTIVE_STORY: 1,
+  STORY_MISMATCH: 2,
+  STORY_CHANGED: 3,
+} as const
+
 /** Minimal structural channel interface compatible with Storybook's server `Channel`. */
 export interface ServerChannelLike {
   emit(eventName: string, ...args: unknown[]): void
@@ -166,7 +172,7 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
     const requestId = randomUUID()
     let settled = false
     let failureGraceTimerId: ReturnType<typeof setTimeout> | null = null
-    let pendingFailure: {statusCode: number; body: Record<string, unknown>} | null = null
+    let pendingFailure: {priority: number; statusCode: number; body: Record<string, unknown>} | null = null
 
     const unsubscribeChannel = () => {
       if (channel.off) {
@@ -214,6 +220,13 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
       }, graceDelay)
     }
 
+    const recordPendingFailure = (priority: number, statusCode: number, body: Record<string, unknown>) => {
+      if (!pendingFailure || priority > pendingFailure.priority) {
+        pendingFailure = {priority, statusCode, body}
+      }
+      scheduleFailureGrace(collectMs + NULL_GRACE_MS)
+    }
+
     const handleResponse = (payload?: unknown) => {
       if (!isMatchingReportResponse(payload, requestId)) return
 
@@ -229,36 +242,28 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
 
       if (payload.reason === 'story-changed') {
         if (storyId && payload.storyId && payload.storyId !== storyId) return
-        if (storyId && payload.storyId === storyId) {
-          finish(409, {error: 'Story changed while collecting performance report', reason: 'story-changed'})
-          return
-        }
-        pendingFailure = {
-          statusCode: 409,
-          body: {error: 'Story changed while collecting performance report', reason: 'story-changed'},
-        }
-        scheduleFailureGrace(collectMs + NULL_GRACE_MS)
+        recordPendingFailure(FAILURE_PRIORITY.STORY_CHANGED, 409, {
+          error: 'Story changed while collecting performance report',
+          reason: 'story-changed',
+        })
         return
       }
 
       if (payload.reason === 'story-mismatch') {
-        pendingFailure ??= {
-          statusCode: 404,
-          body: {error: `Story "${storyId ?? ''}" is not currently active in preview`, reason: 'story-mismatch'},
-        }
-        scheduleFailureGrace(collectMs + NULL_GRACE_MS)
+        recordPendingFailure(FAILURE_PRIORITY.STORY_MISMATCH, 404, {
+          error: `Story "${storyId ?? ''}" is not currently active in preview`,
+          reason: 'story-mismatch',
+        })
         return
       }
 
-      pendingFailure ??= {
-        statusCode: 404,
-        body: {error: 'No active story is currently monitored in preview'},
-      }
-      scheduleFailureGrace(collectMs + NULL_GRACE_MS)
+      recordPendingFailure(FAILURE_PRIORITY.NO_ACTIVE_STORY, 404, {
+        error: 'No active story is currently monitored in preview',
+      })
     }
 
     const handleClose = () => {
-      if (settled || res.writableEnded) return
+      if (settled) return
       settled = true
       cleanup()
     }

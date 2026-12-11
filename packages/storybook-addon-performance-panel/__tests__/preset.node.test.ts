@@ -366,38 +366,102 @@ describe('preset', () => {
       expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
     })
 
-    it('returns 409 immediately for targeted story-changed matching storyId and ignores non-matching story-changed', () => {
+    it('defers targeted story-changed so a second tab on that story can win 200, ignores non-matching story-changed, and resolves 409 when no other tab responds', () => {
       const channel = new FakeServerChannel()
       const handler = createReportMiddleware(() => channel)
-      const req = new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500&storyId=button--primary`)
-      const res = createFakeResponse()
 
-      handler(req, res)
-      const {requestId} = getLastReportRequest(channel)
+      // Multi-tab on same targeted storyId: Tab A navigates away mid-window, Tab B finishes -> 200
+      const winRes = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500&storyId=button--primary`), winRes)
+      const winRequestId = getLastReportRequest(channel).requestId
 
       // Unrelated tab changing story must be ignored completely (no 409, no grace timer)
       channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
-        requestId,
+        requestId: winRequestId,
         storyId: 'card--default',
         report: null,
         reason: 'story-changed',
       })
       vi.advanceTimersByTime(700)
-      expect(res.writableEnded).toBe(false)
+      expect(winRes.writableEnded).toBe(false)
 
-      // Matching tab changing story fails immediately with 409
+      // Tab A on button--primary navigates away -> deferred for grace window
       channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
-        requestId,
+        requestId: winRequestId,
         storyId: 'button--primary',
         report: null,
         reason: 'story-changed',
       })
+      expect(winRes.writableEnded).toBe(false)
 
-      expect(res.statusCode).toBe(409)
-      expect(res.headers['cache-control']).toBe('no-store')
-      expect(res.json()).toEqual({
+      vi.advanceTimersByTime(300)
+      const winningReport = {version: 2, storyId: 'button--primary', status: 'passed', findings: []}
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId: winRequestId,
+        storyId: 'button--primary',
+        report: winningReport,
+      })
+
+      expect(winRes.statusCode).toBe(200)
+      expect(winRes.json()).toEqual(winningReport)
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
+
+      // Single tab on targeted storyId: navigates away and no other tab responds -> 409 after grace window
+      const singleRes = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500&storyId=button--primary`), singleRes)
+      const singleRequestId = getLastReportRequest(channel).requestId
+
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId: singleRequestId,
+        storyId: 'button--primary',
+        report: null,
+        reason: 'story-changed',
+      })
+      expect(singleRes.writableEnded).toBe(false)
+
+      vi.advanceTimersByTime(649)
+      expect(singleRes.writableEnded).toBe(false)
+      vi.advanceTimersByTime(1)
+
+      expect(singleRes.statusCode).toBe(409)
+      expect(singleRes.headers['cache-control']).toBe('no-store')
+      expect(singleRes.json()).toEqual({
         error: expect.any(String) as unknown,
         reason: 'story-changed',
+      })
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
+    })
+
+    it('prefers story-mismatch over an earlier no-active-story response for targeted storyId requests', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+      const res = createFakeResponse()
+
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?storyId=button--primary`), res)
+      const {requestId} = getLastReportRequest(channel)
+
+      // Docs tab replies first with no-active-story
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId,
+        report: null,
+        reason: 'no-active-story',
+      })
+      expect(res.writableEnded).toBe(false)
+
+      // Story tab replies second with story-mismatch -> higher priority overwrites pending failure
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId,
+        storyId: 'card--default',
+        report: null,
+        reason: 'story-mismatch',
+      })
+
+      vi.advanceTimersByTime(150)
+
+      expect(res.statusCode).toBe(404)
+      expect(res.json()).toEqual({
+        error: 'Story "button--primary" is not currently active in preview',
+        reason: 'story-mismatch',
       })
       expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
     })

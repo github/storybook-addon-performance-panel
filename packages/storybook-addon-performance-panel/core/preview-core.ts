@@ -82,12 +82,9 @@ declare global {
 
 const SHARED_STATE_SYMBOL = Symbol.for('@github-ui/storybook-addon-performance-panel/preview-core')
 
-type PreviewChannel = ReturnType<typeof addons.getChannel>
-
 interface SharedPreviewState {
   activeCore: PerformanceMonitorCore | null
   headlessCollection: boolean
-  reportChannel: PreviewChannel | null
   reportChannelCleanup: (() => void) | null
 }
 
@@ -98,7 +95,6 @@ function getSharedState(): SharedPreviewState {
     state = {
       activeCore: null,
       headlessCollection: false,
-      reportChannel: null,
       reportChannelCleanup: null,
     }
     holder[SHARED_STATE_SYMBOL] = state
@@ -187,6 +183,7 @@ export class PerformanceMonitorCore {
   private channelCleanups: (() => void)[] = []
   private consumers = new Set<CollectionConsumer>()
   private isStarted = false
+  private collectionStartedAt: number | null = null
   private overheadTelemetry: OverheadTelemetry | undefined
   private budgets: PerformanceBudgets | undefined
 
@@ -243,13 +240,16 @@ export class PerformanceMonitorCore {
   }
 
   /** Evaluate the current story's performance report. */
-  getReport(windowMs = 0, budgetsOverride?: PerformanceBudgets): PerformanceReport {
+  getReport(windowMs?: number, budgetsOverride?: PerformanceBudgets): PerformanceReport {
     const snapshot = this.getSnapshot()
     const budgets =
       this.budgets && budgetsOverride ? {...this.budgets, ...budgetsOverride} : (budgetsOverride ?? this.budgets)
+    const resolvedWindowMs =
+      windowMs ??
+      (this.collectionStartedAt !== null ? Math.max(0, Math.round(performance.now() - this.collectionStartedAt)) : 0)
     return evaluatePerformanceReport(snapshot.storyId, snapshot.metrics, snapshot.profilers, {
       collecting: this.manager.isRunning,
-      windowMs,
+      windowMs: resolvedWindowMs,
       budgets,
     })
   }
@@ -274,6 +274,7 @@ export class PerformanceMonitorCore {
     const rawCollectMs =
       typeof payload.collectMs === 'number' && Number.isFinite(payload.collectMs) ? payload.collectMs : 0
     const collectMs = Math.max(0, Math.min(MAX_REPORT_COLLECT_MS, rawCollectMs))
+    const startedFreshWindow = payload.reset === true || !this.manager.isRunning
 
     if (payload.reset) {
       this.reset()
@@ -289,7 +290,7 @@ export class PerformanceMonitorCore {
         this.pendingReportRequests.delete(timerId)
         if (!this.isStarted) return
         this.refreshContainerMetrics()
-        const report = this.getReport(collectMs)
+        const report = this.getReport(startedFreshWindow ? collectMs : undefined)
         if (this.pendingReportRequests.size === 0) {
           this.releaseCollection('channel')
         }
@@ -302,7 +303,7 @@ export class PerformanceMonitorCore {
     if (this.manager.isRunning) {
       this.refreshContainerMetrics()
     }
-    const report = this.getReport(0)
+    const report = this.getReport(undefined)
     channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, storyId: this.storyId, report})
   }
 
@@ -403,6 +404,7 @@ export class PerformanceMonitorCore {
     this.#stopLiveUpdates()
     this.#stopContainerObservation()
     this.manager.stop()
+    this.collectionStartedAt = null
 
     for (const cleanup of this.channelCleanups) {
       cleanup()
@@ -415,15 +417,20 @@ export class PerformanceMonitorCore {
   /** Reset all collector metrics without changing lifecycle state. */
   reset(): void {
     this.manager.reset()
+    if (this.manager.isRunning) {
+      this.collectionStartedAt = performance.now()
+    }
   }
 
   #syncCollectionState(): void {
     if (this.consumers.size > 0 && !this.manager.isRunning) {
       this.manager.start()
+      this.collectionStartedAt = performance.now()
       this.#startContainerObservation()
     } else if (this.consumers.size === 0 && this.manager.isRunning) {
       this.#stopContainerObservation()
       this.manager.stop()
+      this.collectionStartedAt = null
     }
   }
 
@@ -530,15 +537,26 @@ export function ensureReportChannelListener(): void {
 
   channel.on(PERF_EVENTS.REQUEST_REPORT, handleRequestReport)
   channel.on('docsPrepared', handleDocsMode)
-  channel.on('docsRendered', handleDocsMode)
   channel.on('setCurrentStory', handleSetCurrentStory)
 
-  shared.reportChannel = channel
   shared.reportChannelCleanup = () => {
     channel.off(PERF_EVENTS.REQUEST_REPORT, handleRequestReport)
     channel.off('docsPrepared', handleDocsMode)
-    channel.off('docsRendered', handleDocsMode)
     channel.off('setCurrentStory', handleSetCurrentStory)
+  }
+}
+
+/**
+ * Best-effort preview channel listener registration for module load so direct
+ * docs-page loads (where story decorators never run) still respond to
+ * `REQUEST_REPORT` with `reason: 'no-active-story'`.
+ */
+export function installPreviewReportListener(): void {
+  if (typeof window === 'undefined') return
+  try {
+    ensureReportChannelListener()
+  } catch {
+    // Channel not initialized yet
   }
 }
 
@@ -584,7 +602,7 @@ export function getStoryMetricsSnapshot(): StoryMetricsSnapshot | null {
 
 /** Evaluate a structured `PerformanceReport` for the active story, or `null` if none is active. */
 export function getStoryPerformanceReport(options?: {budgets?: PerformanceBudgets}): PerformanceReport | null {
-  return getActiveCore()?.getReport(0, options?.budgets) ?? null
+  return getActiveCore()?.getReport(undefined, options?.budgets) ?? null
 }
 
 /** Evaluate a compact `PerformanceReportSummary` for the active story, or `null` if none is active. */

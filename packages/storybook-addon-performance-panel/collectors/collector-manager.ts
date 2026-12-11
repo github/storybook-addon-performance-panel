@@ -320,6 +320,9 @@ export class CollectorManager {
    */
   computeMetrics(): PerformanceMetrics {
     const computeStartTime = this.#overheadTelemetry ? performance.now() : 0
+    if (this.isRunning) {
+      this.collectors.memory.sample()
+    }
     const state = this.#state
     const {frame, input, mainThread, loaf, layoutShift, memory, style, react, paint, elementTiming} =
       Object.fromEntries(Object.entries(this.collectors).map(([k, v]) => [k, v.getMetrics()])) as {

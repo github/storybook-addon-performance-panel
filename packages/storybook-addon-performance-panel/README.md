@@ -82,7 +82,7 @@ import {
 } from '@github-ui/storybook-addon-performance-panel/test'
 ```
 
-Use `enableHeadlessCollection()` / `disableHeadlessCollection()` to control background collection in automated runs, `getStoryMetrics()` to read the current `StoryMetricsSnapshot` (`{ storyId, metrics, profilers }`), `getStoryPerformanceReport({ budgets })` to produce a v2 `PerformanceReport`, `evaluatePerformanceReport()` to evaluate findings against default or custom budgets, `summarizePerformanceReport()` to strip bulky attribution payloads for compact LLM/MCP output, and `formatPerformanceFindings()` to format findings for logs or assertions. Reports include `measurement` metadata (`collecting`, `observedFrames`, `windowMs`, `frameBudget`) and return `status: 'insufficient-data'` instead of a false `'passed'` when collectors were not running.
+Use `enableHeadlessCollection()` / `disableHeadlessCollection()` to control background collection in automated runs, `getStoryMetrics()` to read the current `StoryMetricsSnapshot` (`{ storyId, metrics, profilers }`), `getStoryPerformanceReport({ budgets })` to produce a v2 `PerformanceReport` (where programmatic `{ budgets }` shallow-merges over story `parameters.performancePanel.budgets`), `evaluatePerformanceReport()` to evaluate findings against default or custom budgets, `summarizePerformanceReport()` to strip bulky attribution payloads for compact LLM/MCP output, and `formatPerformanceFindings()` to format findings for logs or assertions. Reports include `measurement` metadata (`collecting`, `observedFrames`, `windowMs`, `frameBudget`) and return `status: 'insufficient-data'` instead of a false `'passed'` when collectors were not running or zero frames were observed.
 
 ### Storybook 11 `afterEach` reporting and Vitest
 
@@ -97,14 +97,14 @@ context.reporting.addReport({
 })
 ```
 
-`@storybook/addon-vitest` captures these reports under `task.meta.reports`. Customize per-story or global thresholds with `parameters.performancePanel.budgets` (either a numeric hard error threshold or `{ warning, error }`) and set `failOnError: true` to throw on error-threshold findings so CI pipelines and `@storybook/addon-mcp` `test-run` surface performance regressions.
+`@storybook/addon-vitest` captures these reports under `task.meta.reports`. Customize per-story or global thresholds with `parameters.performancePanel.budgets` (either a numeric hard error threshold or `{ warning, error }`; warning-only overrides above a metric's default error bound disable the error tier for that metric) and set `failOnError: true` to throw on error-threshold findings in headless / Vitest test runs (without crashing interactive `storybook dev`) so CI pipelines and `@storybook/addon-mcp` `test-run` surface performance regressions.
 
 ### Browser bridge for Playwright MCP and Chrome DevTools MCP
 
 The preview iframe exposes `window.__STORYBOOK_PERFORMANCE__` with:
 
-- `getReport(options?)`: returns a structured v2 `PerformanceReport | null` (accepts optional `{ budgets }`)
-- `getSummaryReport(options?)`: returns a compact `PerformanceReportSummary | null` omitting bulky attribution arrays and `commitLagHistory` (accepts optional `{ budgets }`)
+- `getReport(options?)`: returns a structured v2 `PerformanceReport | null` (accepts optional `{ budgets }`, shallow-merged over story `parameters.performancePanel.budgets`)
+- `getSummaryReport(options?)`: returns a compact `PerformanceReportSummary | null` omitting bulky attribution arrays and `commitLagHistory` (accepts optional `{ budgets }`, shallow-merged over story `parameters.performancePanel.budgets`)
 - `getMetrics()`: returns the latest `StoryMetricsSnapshot | null` (`{ storyId, metrics, profilers }`)
 - `enableHeadlessCollection()` / `disableHeadlessCollection()`: toggles headless collection in the browser session
 

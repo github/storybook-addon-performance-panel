@@ -16,6 +16,7 @@
  */
 import type {ProjectAnnotations, Renderer} from 'storybook/internal/types'
 
+import {installPreviewReportListener} from './core/preview-core'
 import {withReactProfiler} from './decorators/react'
 import {afterEachPerformanceReport, withPerformanceMonitor} from './decorators/universal'
 
@@ -23,5 +24,7 @@ const preview: ProjectAnnotations<Renderer> = {
   decorators: [withPerformanceMonitor, withReactProfiler],
   afterEach: [afterEachPerformanceReport],
 }
+
+installPreviewReportListener()
 
 export default preview

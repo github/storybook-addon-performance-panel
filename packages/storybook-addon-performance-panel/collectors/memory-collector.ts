@@ -57,10 +57,10 @@ export class MemoryCollector implements MetricCollector<MemoryMetrics> {
     this.#lastGcMemory = memory
   }
 
-  /** Call periodically to update memory metrics */
-  update(): void {
+  /** Sample current memory without recording a sparkline history point. */
+  sample(): number | null {
     const memory = getMemoryMB()
-    if (memory === null) return
+    if (memory === null) return null
 
     this.#lastMemoryMB = memory
     if (this.#baselineMemoryMB === null) this.#baselineMemoryMB = memory
@@ -68,10 +68,17 @@ export class MemoryCollector implements MetricCollector<MemoryMetrics> {
       this.#peakMemoryMB = memory
     }
 
-    addToWindow(this.#memoryHistory, memory, SPARKLINE_HISTORY_SIZE)
-
     // Update GC pressure using already-read value
     this.#updateGcPressure(memory)
+    return memory
+  }
+
+  /** Call periodically to update memory metrics and sparkline history. */
+  update(): void {
+    const memory = this.sample()
+    if (memory === null) return
+
+    addToWindow(this.#memoryHistory, memory, SPARKLINE_HISTORY_SIZE)
   }
 
   getMetrics(): MemoryMetrics {
