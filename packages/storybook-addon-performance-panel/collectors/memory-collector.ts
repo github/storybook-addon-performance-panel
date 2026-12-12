@@ -34,11 +34,17 @@ export class MemoryCollector implements MetricCollector<MemoryMetrics> {
   #gcPressure = 0
   #lastGcCheckTime = 0
   #lastGcMemory: number | null = null
+  #hasStarted = false
 
   start(): void {
     const memory = getMemoryMB()
-    this.#baselineMemoryMB = memory
-    this.#peakMemoryMB = memory
+    const isFirstStart = !this.#hasStarted
+    this.#hasStarted = true
+    // Resuming keeps the baseline and peak so growth before a pause still counts; only reset() re-baselines.
+    if (isFirstStart) {
+      this.#baselineMemoryMB = memory
+      this.#peakMemoryMB = memory
+    }
     this.#lastMemoryMB = memory
     this.#lastGcCheckTime = performance.now()
     this.#lastGcMemory = memory

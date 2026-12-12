@@ -37,6 +37,47 @@ describe('MemoryCollector', () => {
     })
   })
 
+  describe('resume', () => {
+    it('keeps baseline and peak across stop() and start(), and re-baselines on reset()', () => {
+      let usedHeapMB = 50
+
+      vi.stubGlobal('performance', {
+        // eslint-disable-next-line @typescript-eslint/no-misused-spread
+        ...performance,
+        memory: {
+          get usedJSHeapSize() {
+            return usedHeapMB * 1024 * 1024
+          },
+          totalJSHeapSize: 100 * 1024 * 1024,
+          jsHeapSizeLimit: 200 * 1024 * 1024,
+        },
+        now: performance.now.bind(performance),
+      })
+
+      collector = new MemoryCollector()
+      collector.start()
+
+      usedHeapMB = 80
+      collector.update()
+      collector.stop()
+
+      usedHeapMB = 70
+      collector.start()
+
+      let metrics = collector.getMetrics()
+      expect(metrics.baselineMemoryMB).toBe(50)
+      expect(metrics.peakMemoryMB).toBe(80)
+      expect(metrics.lastMemoryMB).toBe(70)
+
+      collector.reset()
+
+      metrics = collector.getMetrics()
+      expect(metrics.baselineMemoryMB).toBe(70)
+      expect(metrics.peakMemoryMB).toBe(70)
+      expect(metrics.lastMemoryMB).toBe(70)
+    })
+  })
+
   describe('update', () => {
     it('tracks memory changes', () => {
       collector.start()
