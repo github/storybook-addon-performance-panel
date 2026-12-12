@@ -148,6 +148,11 @@ interface ReactMetricThresholdCheck extends MetricThresholdCheck<NumericReactMet
   unit: MetricUnit
 }
 
+interface BrowserMetricThresholdCheck extends MetricThresholdCheck<NumericBrowserMetricKey> {
+  /** Report field evaluated instead of `metric` when the budget key is backed by a different, non-decaying value. */
+  valueMetric?: 'peakFrameTime'
+}
+
 function roundToTwoDecimals(value: number): number {
   return Math.round(value * 100) / 100
 }
@@ -194,7 +199,7 @@ function resolveBudgetBounds(
 const frameBudgetGoodThreshold = (frameBudget: number): number => roundToTwoDecimals(frameBudget * 2)
 const frameBudgetWarningThreshold = (frameBudget: number): number => roundToTwoDecimals(frameBudget * 4)
 
-const BROWSER_METRIC_CHECKS: readonly MetricThresholdCheck<NumericBrowserMetricKey>[] = [
+const BROWSER_METRIC_CHECKS: readonly BrowserMetricThresholdCheck[] = [
   {
     metric: 'fps',
     label: 'FPS',
@@ -204,6 +209,8 @@ const BROWSER_METRIC_CHECKS: readonly MetricThresholdCheck<NumericBrowserMetricK
   },
   {
     metric: 'maxFrameTime',
+    // The panel's maxFrameTime decays within ~70 frames, which would let a report taken later pass a real violation.
+    valueMetric: 'peakFrameTime',
     label: 'Max Frame Time',
     good: frameBudgetGoodThreshold,
     warning: frameBudgetWarningThreshold,
@@ -401,7 +408,7 @@ export function evaluatePerformanceReport(
       continue
     }
 
-    const value = reportMetrics[check.metric]
+    const value = reportMetrics[check.valueMetric ?? check.metric]
     if (value === null || (check.metric === 'fps' ? value < 0 || (value === 0 && observedFrames === 0) : value <= 0)) {
       continue
     }

@@ -33,6 +33,7 @@ Buffered `PerformanceObserver` collectors (`LongAnimationFrameCollector`, `Layou
 ### Metrics
 - `frameTimes[]` - Rolling window of frame durations
 - `maxFrameTime` - Peak frame time with decay
+- `peakFrameTime` - Largest frame time since reset, without decay (used by report budgets)
 - `estimatedRefreshRate` - Display refresh rate estimated from stable RAF intervals
 - `frameBudget` - Milliseconds available per refresh at the estimated rate
 - `observedFrameIntervals` - Valid consecutive RAF intervals

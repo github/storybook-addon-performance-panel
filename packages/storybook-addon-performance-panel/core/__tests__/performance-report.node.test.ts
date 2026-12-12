@@ -14,6 +14,8 @@ function makeMetrics(overrides: Partial<PerformanceMetrics> = {}): PerformanceMe
   return {
     ...DEFAULT_METRICS,
     interactionCount: 1,
+    // The peak never decays below the decayed max, so default it to the max unless a test sets it explicitly.
+    peakFrameTime: overrides.maxFrameTime ?? DEFAULT_METRICS.peakFrameTime,
     ...overrides,
   }
 }
@@ -277,6 +279,22 @@ describe('evaluatePerformanceReport', () => {
         threshold: 16.66,
       }),
     ])
+  })
+
+  it('evaluates the non-decaying peak frame time against the maxFrameTime budget', () => {
+    // A 100ms frame decays below 50ms after ~70 frames, so the panel's maxFrameTime no longer shows the violation.
+    const report = evaluatePerformanceReport(
+      'story--decayed-peak',
+      makeMetrics({fps: 60, maxFrameTime: 45, peakFrameTime: 100, observedFrameIntervals: 80}),
+      {},
+      {budgets: {maxFrameTime: 50}},
+    )
+
+    expect(report.status).toBe('failed')
+    expect(report.findings).toEqual([
+      expect.objectContaining({metric: 'maxFrameTime', value: 100, status: 'error', threshold: 50}),
+    ])
+    expect(report.metrics.maxFrameTime).toBe(45)
   })
 
   it('flags warning and error findings for fps as a higher-is-better metric', () => {

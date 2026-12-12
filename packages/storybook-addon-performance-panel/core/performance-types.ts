@@ -405,6 +405,8 @@ export interface PerformanceMetrics {
   frameTime: number
   /** Peak frame time with decay (ms). Spikes indicate jank */
   maxFrameTime: number
+  /** Largest frame time since the last reset (ms). Does not decay; the report's `maxFrameTime` budget evaluates this */
+  peakFrameTime: number
   /** Refresh rate estimated from stable requestAnimationFrame intervals (Hz) */
   estimatedRefreshRate: number | null
   /** Frame budget derived from the estimated refresh rate (ms) */
@@ -633,6 +635,7 @@ export const PERFORMANCE_METRIC_METADATA = {
   fps: {provenance: 'derived', quality: 'medium', unit: 'frames-per-second'},
   frameTime: {provenance: 'derived', quality: 'medium', unit: 'milliseconds'},
   maxFrameTime: {provenance: 'derived', quality: 'medium', unit: 'milliseconds'},
+  peakFrameTime: {provenance: 'derived', quality: 'medium', unit: 'milliseconds'},
   estimatedRefreshRate: {provenance: 'heuristic', quality: 'medium', unit: 'hertz'},
   frameBudget: {provenance: 'derived', quality: 'medium', unit: 'milliseconds'},
   observedFrameIntervals: {provenance: 'native', quality: 'high', unit: 'count'},
@@ -716,6 +719,7 @@ export const DEFAULT_METRICS: PerformanceMetrics = {
   fps: 0,
   frameTime: 0,
   maxFrameTime: 0,
+  peakFrameTime: 0,
   estimatedRefreshRate: null,
   frameBudget: null,
   observedFrameIntervals: 0,

@@ -266,6 +266,7 @@ describe('CollectorManager', () => {
       expect(metrics).toEqual({
         frameTimes: [],
         maxFrameTime: 0,
+        peakFrameTime: 0,
         estimatedRefreshRate: null,
         frameBudget: null,
         observedFrameIntervals: 0,

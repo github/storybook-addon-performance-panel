@@ -155,6 +155,32 @@ describe('FrameTimingCollector', () => {
 
       const metrics = collector.getMetrics()
       expect(metrics.maxFrameTime).toBe(50)
+      expect(metrics.peakFrameTime).toBe(50)
+    })
+
+    it('keeps the peak frame time after the decaying max falls, and clears it on reset', () => {
+      collector.start()
+
+      runFrame(0)
+      let timestamp = 100
+      runFrame(timestamp)
+      for (let index = 0; index < 200; index++) {
+        timestamp += 10
+        runFrame(timestamp)
+      }
+
+      let metrics = collector.getMetrics()
+      expect(metrics.maxFrameTime).toBeLessThan(50)
+      expect(metrics.peakFrameTime).toBe(100)
+
+      collector.stop()
+      collector.start()
+      expect(collector.getMetrics().peakFrameTime).toBe(100)
+
+      collector.reset()
+      metrics = collector.getMetrics()
+      expect(metrics.maxFrameTime).toBe(0)
+      expect(metrics.peakFrameTime).toBe(0)
     })
 
     it.each([60, 120, 144])('calibrates a %i Hz budget and infers missed refreshes', refreshRate => {

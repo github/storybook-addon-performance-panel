@@ -53,7 +53,7 @@ processFrame(delta)
 requestAnimationFrame(measure)
 ```
 
-**Produces:** `frameTimes[]`, `maxFrameTime`, `estimatedRefreshRate`, `frameBudget`, `inferredDroppedFrames`, `frameJitter`, `frameStability`
+**Produces:** `frameTimes[]`, `maxFrameTime`, `peakFrameTime`, `estimatedRefreshRate`, `frameBudget`, `inferredDroppedFrames`, `frameJitter`, `frameStability`
 
 **Limitations:** Cannot detect frames where RAF was not called. Inactive iframe gaps are excluded and trigger recalibration.
 

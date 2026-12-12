@@ -356,6 +356,7 @@ export class CollectorManager {
       fps,
       frameTime: Math.round(avgFrameTime * 10) / 10,
       maxFrameTime: Math.round(frame.maxFrameTime * 10) / 10,
+      peakFrameTime: Math.round(frame.peakFrameTime * 10) / 10,
       estimatedRefreshRate: frame.estimatedRefreshRate,
       frameBudget: frame.frameBudget === null ? null : Math.round(frame.frameBudget * 100) / 100,
       observedFrameIntervals: frame.observedFrameIntervals,

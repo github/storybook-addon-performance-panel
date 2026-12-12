@@ -31,6 +31,8 @@ interface CadenceCandidate {
 export interface FrameTimingMetrics {
   frameTimes: number[]
   maxFrameTime: number
+  /** Largest frame time since the last reset. Never decays, so reports can evaluate the whole window. */
+  peakFrameTime: number
   estimatedRefreshRate: number | null
   frameBudget: number | null
   observedFrameIntervals: number
@@ -49,12 +51,13 @@ export interface FrameTimingMetrics {
  * - Display refresh rate and frame budget estimated from stable RAF intervals
  * - Inferred dropped frames kept separate from observed RAF intervals
  * - Visibility-signaled interruptions excluded from frame metrics
- * - Max frame time with decay
+ * - Max frame time with decay, plus a non-decaying peak for reports
  * - Frame jitter (sudden spikes)
  */
 export class FrameTimingCollector implements MetricCollector<FrameTimingMetrics> {
   #frameTimes: number[] = []
   #maxFrameTime = 0
+  #peakFrameTime = 0
   #calibrationIntervals: number[] = []
   #estimatedRefreshRate: number | null = null
   #frameBudget: number | null = null
@@ -102,6 +105,7 @@ export class FrameTimingCollector implements MetricCollector<FrameTimingMetrics>
   reset(): void {
     this.#frameTimes = []
     this.#maxFrameTime = 0
+    this.#peakFrameTime = 0
     this.#calibrationIntervals = []
     this.#estimatedRefreshRate = null
     this.#frameBudget = null
@@ -117,6 +121,7 @@ export class FrameTimingCollector implements MetricCollector<FrameTimingMetrics>
     return {
       frameTimes: this.#frameTimes,
       maxFrameTime: this.#maxFrameTime,
+      peakFrameTime: this.#peakFrameTime,
       estimatedRefreshRate: this.#estimatedRefreshRate,
       frameBudget: this.#frameBudget,
       observedFrameIntervals: this.#observedFrameIntervals,
@@ -191,6 +196,7 @@ export class FrameTimingCollector implements MetricCollector<FrameTimingMetrics>
 
     // Update max with decay
     this.#maxFrameTime = updateMaxWithDecay(this.#maxFrameTime, delta, MAX_DECAY_THRESHOLD, MAX_DECAY_RATE)
+    this.#peakFrameTime = Math.max(this.#peakFrameTime, delta)
 
     const isCalibrationInterval = delta >= FRAME_INTERVAL_MIN_MS && delta <= FRAME_INTERVAL_MAX_MS
     const inferredDrops = hadFrameBudget ? this.#inferDroppedFrames(delta) : 0
