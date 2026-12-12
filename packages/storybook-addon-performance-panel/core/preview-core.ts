@@ -354,14 +354,21 @@ export class PerformanceMonitorCore {
     }
   }
 
-  /** Set up channel listeners. Browser collectors begin when at least one consumer holds a lease. */
+  /** Set up channel listeners in Storybook Preview. Browser collectors begin when at least one consumer holds a lease. */
   start(): void {
-    const channel = addons.getChannel()
     this.isStarted = true
 
     if (getSharedState().headlessCollection) {
       this.acquireCollection('headless')
     }
+
+    // Outside a live Storybook Preview iframe (e.g. portable stories in Vitest,
+    // Jest, or Playwright CT), no manager panel or dev-server RPC channel can attach.
+    if (!isStorybookPreview()) {
+      return
+    }
+
+    const channel = addons.getChannel()
 
     const emitMetrics = () => {
       const emit = () => {
@@ -691,33 +698,30 @@ export function ensureReportChannelListener(): void {
 }
 
 /**
- * Returns true when running inside a headless Vitest test runner where no
- * Storybook manager UI or dev-server channel can attach (e.g.
- * `@storybook/addon-vitest` or portable stories in Vitest).
+ * Returns true when running inside a live Storybook Preview runtime (`storybook dev`
+ * or `storybook build`), where a manager panel or dev-server report channel can attach.
+ * Returns false in portable-story / headless test runners (Vitest, Jest, Playwright CT, etc.).
  */
-export function isHeadlessTestRunner(): boolean {
-  return (
-    ('__vitest_worker__' in globalThis || '__vitest_browser_runner__' in globalThis) &&
-    !('__STORYBOOK_PREVIEW__' in globalThis)
-  )
+export function isStorybookPreview(): boolean {
+  return '__STORYBOOK_PREVIEW__' in globalThis
 }
 
 /**
- * Returns true when decorators should take the zero-cost no-op path: running in
- * a headless Vitest test runner with neither global headless collection nor
- * per-story `parameters.performancePanel.report` enabled.
+ * Returns true when decorators should take the zero-cost no-op path: running
+ * outside a live Storybook Preview runtime with neither global headless
+ * collection nor per-story `parameters.performancePanel.report` enabled.
  */
-export function shouldSkipInHeadlessTestRunner(params: PerformancePanelParameters | undefined): boolean {
-  return isHeadlessTestRunner() && !isHeadlessCollectionEnabled() && !params?.report
+export function shouldSkipPreviewMonitoring(params: PerformancePanelParameters | undefined): boolean {
+  return !isStorybookPreview() && !isHeadlessCollectionEnabled() && !params?.report
 }
 
 /**
- * Best-effort preview channel listener registration for module load so direct
- * docs-page loads (where story decorators never run) still respond to
- * `REQUEST_REPORT` with `reason: 'no-active-story'`.
+ * Best-effort preview channel listener registration (invoked from Storybook's
+ * `beforeAll` hook) so direct docs-page loads (where story decorators never run)
+ * still respond to `REQUEST_REPORT` with `reason: 'no-active-story'`.
  */
 export function installPreviewReportListener(): void {
-  if (typeof window === 'undefined' || isHeadlessTestRunner()) return
+  if (typeof window === 'undefined' || !isStorybookPreview()) return
   try {
     ensureReportChannelListener()
   } catch {

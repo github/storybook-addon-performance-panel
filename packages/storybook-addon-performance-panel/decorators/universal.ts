@@ -28,10 +28,10 @@ import {
   ensureReportChannelListener,
   getActiveCore,
   isHeadlessCollectionEnabled,
-  isHeadlessTestRunner,
+  isStorybookPreview,
   PerformanceMonitorCore,
   setActiveCore,
-  shouldSkipInHeadlessTestRunner,
+  shouldSkipPreviewMonitoring,
 } from '../core/preview-core'
 
 // ============================================================================
@@ -82,7 +82,7 @@ function getCanvasElement(canvasElement: unknown): HTMLElement | null {
 export const withPerformanceMonitor: DecoratorFunction = (storyFn, ctx): Renderer['storyResult'] => {
   const viewMode: string | undefined = ctx.viewMode
   if (viewMode && viewMode !== 'story') {
-    if (!isHeadlessTestRunner()) {
+    if (isStorybookPreview()) {
       ensureReportChannelListener()
     }
     setActiveCore(null)
@@ -92,13 +92,13 @@ export const withPerformanceMonitor: DecoratorFunction = (storyFn, ctx): Rendere
   const params = ctx.parameters.performancePanel as PerformancePanelParameters | undefined
   if (params?.disable) {
     setActiveCore(null)
-    if (!isHeadlessTestRunner()) {
+    if (isStorybookPreview()) {
       ensureReportChannelListener()
     }
     return storyFn()
   }
 
-  if (shouldSkipInHeadlessTestRunner(params)) {
+  if (shouldSkipPreviewMonitoring(params)) {
     setActiveCore(null)
     return storyFn()
   }
@@ -181,10 +181,6 @@ function waitForAnimationFrames(minFrames: number, isReady: () => boolean): Prom
   })
 }
 
-function isTestRunnerContext(): boolean {
-  return isHeadlessCollectionEnabled() || '__vitest_worker__' in globalThis || '__vitest_browser_runner__' in globalThis
-}
-
 /**
  * Storybook `beforeEach` hook that clears the active core before rerunning
  * the same story in headless/report mode so stale metrics do not leak across
@@ -220,9 +216,9 @@ export async function afterEachPerformanceReport(context: StoryContext): Promise
   if (!isHeadlessCollectionEnabled() && !params?.report) return
 
   if (getActiveCore()?.storyId !== context.id) {
-    if (isHeadlessTestRunner() && isHeadlessCollectionEnabled() && !params?.report) {
+    if (!isStorybookPreview() && isHeadlessCollectionEnabled() && !params?.report) {
       console.warn(
-        `[performance-panel] enableHeadlessCollection() was enabled after story "${context.id}" rendered. Call enableHeadlessCollection() before render (e.g. in beforeEach or vitest.setup.ts), or set parameters.performancePanel.report = true.`,
+        `[performance-panel] Performance monitoring was not initialized before story "${context.id}" rendered. Call enableHeadlessCollection() before render (e.g. in beforeEach or test setup), ensure withPerformanceMonitor is applied, or set parameters.performancePanel.report = true.`,
       )
     }
     return
@@ -261,7 +257,7 @@ export async function afterEachPerformanceReport(context: StoryContext): Promise
     })
   }
 
-  if (params?.failOnError && report.status === 'failed' && isTestRunnerContext()) {
+  if (params?.failOnError && report.status === 'failed' && (!isStorybookPreview() || isHeadlessCollectionEnabled())) {
     throw new Error(formatPerformanceFindings(report))
   }
 }
