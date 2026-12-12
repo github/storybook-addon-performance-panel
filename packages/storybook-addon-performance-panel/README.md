@@ -90,7 +90,7 @@ import {
 } from '@github-ui/storybook-addon-performance-panel/test'
 ```
 
-Use `enableHeadlessCollection()` / `disableHeadlessCollection()` to control background collection in automated runs, `getStoryMetrics()` to read the current `StoryMetricsSnapshot` (`{ storyId, metrics, profilers }`), `getStoryPerformanceReport({ budgets })` to produce a v2 `PerformanceReport` (where programmatic `{ budgets }` shallow-merges over story `parameters.performancePanel.budgets`), `evaluatePerformanceReport()` to evaluate findings against default or custom budgets, `summarizePerformanceReport()` to strip bulky attribution payloads for compact LLM/MCP output, and `formatPerformanceFindings()` to format findings for logs or assertions. Reports include `measurement` metadata (`collecting`, `observedFrames`, `windowMs`, `frameBudget`) and return `status: 'insufficient-data'` instead of a false `'passed'` when collectors were not running or zero frames were observed.
+Use `enableHeadlessCollection()` / `disableHeadlessCollection()` to control background collection in automated runs, `getStoryMetrics()` to read the current `StoryMetricsSnapshot` (`{ storyId, metrics, profilers }`), `getStoryPerformanceReport({ budgets })` to produce a v2 `PerformanceReport` (where programmatic `{ budgets }` shallow-merges over story `parameters.performancePanel.budgets`), `evaluatePerformanceReport()` to evaluate findings against default or custom budgets, `summarizePerformanceReport()` to strip bulky attribution payloads for compact LLM/MCP output, and `formatPerformanceFindings()` to format findings for logs or assertions. Reports include `measurement` metadata (`collecting`, `observedFrames`, `windowMs`, `frameBudget`) and return `status: 'insufficient-data'` instead of a false `'passed'` when collectors were not running, zero frames were observed, or a metric with an explicit budget cannot be measured in the current browser (unsupported Event Timing, Long Animation Frames, or memory API, or no story container observed). Real warnings and errors still take precedence.
 
 ### Storybook 11 `afterEach` reporting and Vitest
 
@@ -140,7 +140,7 @@ HTTP status codes:
 
 - `200`: evaluated v2 `PerformanceReport` or `PerformanceReportSummary` JSON (check `status` for `'passed' | 'warning' | 'failed' | 'insufficient-data'`)
 - `403`: cross-site or same-site browser request blocked (`Sec-Fetch-Site: cross-site` or `same-site`; `same-origin`, `none`, and headerless CLI/MCP clients are allowed), or `reset` was requested without the `X-Performance-Panel-Reset: 1` header (`reason: 'reset-header-required'`; the custom header forces browsers to preflight, so web pages cannot reset metrics even when the browser omits `Sec-Fetch-Site`)
-- `404`: no monitored story is currently active in preview, or the requested `?storyId=` is not active in preview (`reason: 'story-mismatch'`)
+- `404`: no monitored story is currently active in preview, or the requested `?storyId=` is not active in preview (`reason: 'story-mismatch'`); returned when the request deadline (`timeout` + `collectMs`) elapses so a slower tab can still answer
 - `409`: the story changed (`reason: 'story-changed'`) or collection was reset (`reason: 'collection-reset'`) while collecting a windowed report
 - `429`: too many concurrent report requests are already in flight
 - `503`: server channel unavailable, no preview tab is connected, or timed out waiting for preview response

@@ -297,9 +297,6 @@ export class PerformanceMonitorCore {
     }
 
     if (collectMs > 0) {
-      if (!this.manager.isRunning && !payload.reset) {
-        this.reset()
-      }
       this.acquireCollection('channel')
 
       const timerId = setTimeout(() => {

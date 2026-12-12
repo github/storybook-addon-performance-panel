@@ -284,6 +284,21 @@ const BROWSER_METRIC_CHECKS: readonly MetricThresholdCheck<NumericBrowserMetricK
   },
 ]
 
+type UnmeasurablePredicate = (metrics: PerformanceReportMetrics) => boolean
+
+/**
+ * Metrics that can be structurally unmeasurable (unsupported API or no observed container).
+ * An explicit budget on such a metric must not silently pass when it cannot be collected.
+ */
+const UNMEASURABLE_METRIC_CHECKS: Partial<Record<NumericBrowserMetricKey, UnmeasurablePredicate>> = {
+  inpMs: metrics => !metrics.eventTimingSupported,
+  firstInputDelay: metrics => !metrics.eventTimingSupported,
+  loafCount: metrics => !metrics.loafSupported,
+  totalLoafBlockingDuration: metrics => !metrics.loafSupported,
+  memoryDeltaMB: metrics => metrics.memoryDeltaMB === null,
+  domElements: metrics => metrics.domElements === null,
+}
+
 const REACT_METRIC_CHECKS: readonly ReactMetricThresholdCheck[] = [
   {
     metric: 'reactPostMountMaxDuration',
@@ -359,8 +374,14 @@ export function evaluatePerformanceReport(
   const hasInsufficientBrowserData = !collecting || observedFrames === 0
   const windowMs = options?.windowMs ?? 0
   const budgets = options?.budgets
+  let hasUnmeasurableBudget = false
 
   for (const check of BROWSER_METRIC_CHECKS) {
+    if (budgets?.[check.metric] !== undefined && UNMEASURABLE_METRIC_CHECKS[check.metric]?.(reportMetrics)) {
+      hasUnmeasurableBudget = true
+      continue
+    }
+
     const value = reportMetrics[check.metric]
     if (value === null || (check.metric === 'fps' ? value < 0 || (value === 0 && observedFrames === 0) : value <= 0)) {
       continue
@@ -423,7 +444,7 @@ export function evaluatePerformanceReport(
     ? 'failed'
     : hasWarning
       ? 'warning'
-      : hasInsufficientBrowserData
+      : hasInsufficientBrowserData || hasUnmeasurableBudget
         ? 'insufficient-data'
         : 'passed'
 
@@ -487,7 +508,11 @@ export function summarizePerformanceReport(report: PerformanceReport): Performan
  */
 export function formatPerformanceFindings(report: PerformanceReport): string {
   if (report.status === 'insufficient-data') {
-    return `Performance data unavailable for ${report.storyId}: collectors were not running.`
+    const reason =
+      report.measurement.collecting && report.measurement.observedFrames > 0
+        ? 'a budgeted metric could not be measured in this browser'
+        : 'collectors were not running'
+    return `Performance data unavailable for ${report.storyId}: ${reason}.`
   }
 
   if (report.findings.length === 0) {

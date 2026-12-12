@@ -734,6 +734,101 @@ describe('evaluatePerformanceReport', () => {
       expect.objectContaining({metric: 'fps', value: 15, status: 'warning', threshold: 20}),
     ])
   })
+
+  it('reports insufficient-data when an explicitly budgeted metric cannot be measured', () => {
+    const base = {fps: 60, observedFrameIntervals: 10}
+
+    const unsupportedLoaf = evaluatePerformanceReport(
+      'story--budget-loaf-unsupported',
+      makeMetrics({...base, loafSupported: false}),
+      {},
+      {budgets: {loafCount: 0}},
+    )
+    expect(unsupportedLoaf.status).toBe('insufficient-data')
+    expect(unsupportedLoaf.findings).toEqual([])
+    expect(formatPerformanceFindings(unsupportedLoaf)).toBe(
+      'Performance data unavailable for story--budget-loaf-unsupported: a budgeted metric could not be measured in this browser.',
+    )
+
+    const unsupportedLoafBlocking = evaluatePerformanceReport(
+      'story--budget-loaf-blocking-unsupported',
+      makeMetrics({...base, loafSupported: false}),
+      {},
+      {budgets: {totalLoafBlockingDuration: 100}},
+    )
+    expect(unsupportedLoafBlocking.status).toBe('insufficient-data')
+
+    const unsupportedInp = evaluatePerformanceReport(
+      'story--budget-inp-unsupported',
+      makeMetrics({...base, eventTimingSupported: false}),
+      {},
+      {budgets: {inpMs: 100}},
+    )
+    expect(unsupportedInp.status).toBe('insufficient-data')
+
+    const unsupportedFid = evaluatePerformanceReport(
+      'story--budget-fid-unsupported',
+      makeMetrics({...base, eventTimingSupported: false}),
+      {},
+      {budgets: {firstInputDelay: 100}},
+    )
+    expect(unsupportedFid.status).toBe('insufficient-data')
+
+    const nullMemory = evaluatePerformanceReport(
+      'story--budget-memory-unsupported',
+      makeMetrics({...base, memoryDeltaMB: null}),
+      {},
+      {budgets: {memoryDeltaMB: 10}},
+    )
+    expect(nullMemory.status).toBe('insufficient-data')
+
+    const noContainer = evaluatePerformanceReport(
+      'story--budget-dom-unobserved',
+      makeMetrics({...base, domElements: null}),
+      {},
+      {budgets: {domElements: 500}},
+    )
+    expect(noContainer.status).toBe('insufficient-data')
+  })
+
+  it('keeps evaluating budgeted metrics that are supported and skips unmeasurable metrics without a budget', () => {
+    const base = {fps: 60, observedFrameIntervals: 10}
+
+    // A legitimate zero from a supported API is still a pass, not insufficient data
+    const supportedZero = evaluatePerformanceReport(
+      'story--budget-loaf-supported-zero',
+      makeMetrics({...base, loafSupported: true, loafCount: 0}),
+      {},
+      {budgets: {loafCount: 0}},
+    )
+    expect(supportedZero.status).toBe('passed')
+
+    const supportedOverBudget = evaluatePerformanceReport(
+      'story--budget-loaf-supported-over',
+      makeMetrics({...base, loafSupported: true, loafCount: 3}),
+      {},
+      {budgets: {loafCount: 0}},
+    )
+    expect(supportedOverBudget.status).toBe('failed')
+
+    // Without an explicit budget the unmeasurable metric keeps today's skip behavior
+    const unbudgeted = evaluatePerformanceReport(
+      'story--no-budget-loaf-unsupported',
+      makeMetrics({...base, loafSupported: false, eventTimingSupported: false, memoryDeltaMB: null}),
+      {},
+      {budgets: {maxFrameTime: 100}},
+    )
+    expect(unbudgeted.status).toBe('passed')
+
+    // Real findings still take precedence over unmeasurable budgets
+    const failedAndUnmeasurable = evaluatePerformanceReport(
+      'story--budget-failed-and-unmeasurable',
+      makeMetrics({...base, loafSupported: false, longTasks: 5}),
+      {},
+      {budgets: {loafCount: 0, longTasks: 1}},
+    )
+    expect(failedAndUnmeasurable.status).toBe('failed')
+  })
 })
 
 describe('summarizePerformanceReport', () => {

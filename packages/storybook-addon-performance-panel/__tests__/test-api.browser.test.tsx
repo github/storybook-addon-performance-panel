@@ -863,6 +863,44 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       ])
     })
 
+    it('does not reset retained metrics for a non-reset windowed request on a stopped core', () => {
+      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'performance']})
+
+      const storyId = 'rpc--stopped-no-reset'
+      enableHeadlessCollection()
+      withPerformanceMonitor(() => '<div />', makeCtx({id: storyId}))
+      const core = previewCore.getActiveCore()
+      if (!core) {
+        throw new Error('Expected active core to exist')
+      }
+      const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
+
+      vi.advanceTimersByTime(1_000)
+      disableHeadlessCollection()
+      expect(core.manager.isRunning).toBe(false)
+
+      const resetSpy = vi.spyOn(core, 'reset')
+      const managerResetSpy = vi.spyOn(core.manager, 'reset')
+
+      mockChannel.emit.mockClear()
+      handleRequestReport({requestId: 'req-stopped-no-reset', collectMs: 100})
+      expect(resetSpy).not.toHaveBeenCalled()
+      expect(managerResetSpy).not.toHaveBeenCalled()
+      expect(core.manager.isRunning).toBe(true)
+
+      vi.advanceTimersByTime(100)
+      expect(resetSpy).not.toHaveBeenCalled()
+      expect(getReportResponses()).toEqual([
+        {
+          requestId: 'req-stopped-no-reset',
+          storyId,
+          report: expect.objectContaining({
+            measurement: expect.objectContaining({collecting: true, windowMs: 1_100}) as unknown,
+          }) as unknown,
+        },
+      ])
+    })
+
     it('reports actual elapsed windowMs for a fresh windowed request whose timer fires late', () => {
       vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
       const clock = mockPerformanceNow(1_000)
