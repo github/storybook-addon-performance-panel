@@ -192,6 +192,8 @@ export class PerformanceMonitorCore {
   private consumers = new Set<CollectionConsumer>()
   private isStarted = false
   private collectionStartedAt: number | null = null
+  /** Active collection time from earlier start/stop segments whose metrics are still retained. */
+  private accumulatedCollectionMs = 0
   private overheadTelemetry: OverheadTelemetry | undefined
   private budgets: PerformanceBudgets | undefined
 
@@ -253,12 +255,15 @@ export class PerformanceMonitorCore {
 
   /** Evaluate the current story's performance report. */
   getReport(windowMs?: number, budgetsOverride?: PerformanceBudgets): PerformanceReport {
+    // DOM counts are throttled by the container observer, so force a fresh count for every report path.
+    this.refreshContainerMetrics()
     const snapshot = this.getSnapshot()
     const budgets =
       this.budgets && budgetsOverride ? {...this.budgets, ...budgetsOverride} : (budgetsOverride ?? this.budgets)
-    const resolvedWindowMs =
-      windowMs ??
-      (this.collectionStartedAt !== null ? Math.max(0, Math.round(performance.now() - this.collectionStartedAt)) : 0)
+    const activeMs =
+      this.accumulatedCollectionMs +
+      (this.collectionStartedAt !== null ? performance.now() - this.collectionStartedAt : 0)
+    const resolvedWindowMs = windowMs ?? Math.max(0, Math.round(activeMs))
     return evaluatePerformanceReport(snapshot.storyId, snapshot.metrics, snapshot.profilers, {
       collecting: this.manager.isRunning,
       windowMs: resolvedWindowMs,
@@ -286,7 +291,6 @@ export class PerformanceMonitorCore {
     const rawCollectMs =
       typeof payload.collectMs === 'number' && Number.isFinite(payload.collectMs) ? payload.collectMs : 0
     const collectMs = Math.max(0, Math.min(MAX_REPORT_COLLECT_MS, rawCollectMs))
-    const startedFreshWindow = payload.reset === true || !this.manager.isRunning
 
     if (payload.reset) {
       this.reset()
@@ -301,8 +305,7 @@ export class PerformanceMonitorCore {
       const timerId = setTimeout(() => {
         this.pendingReportRequests.delete(timerId)
         if (!this.isStarted) return
-        this.refreshContainerMetrics()
-        const report = this.getReport(startedFreshWindow ? collectMs : undefined)
+        const report = this.getReport()
         if (this.pendingReportRequests.size === 0) {
           this.releaseCollection('channel')
         }
@@ -312,10 +315,7 @@ export class PerformanceMonitorCore {
       return
     }
 
-    if (this.manager.isRunning) {
-      this.refreshContainerMetrics()
-    }
-    const report = this.getReport(undefined)
+    const report = this.getReport()
     channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, storyId: this.storyId, report})
   }
 
@@ -423,7 +423,7 @@ export class PerformanceMonitorCore {
     this.#stopLiveUpdates()
     this.#stopContainerObservation()
     this.manager.stop()
-    this.collectionStartedAt = null
+    this.#endCollectionSegment()
 
     for (const cleanup of this.channelCleanups) {
       cleanup()
@@ -437,6 +437,7 @@ export class PerformanceMonitorCore {
   reset(): void {
     this.#invalidatePendingReports('collection-reset')
     this.manager.reset()
+    this.accumulatedCollectionMs = 0
     if (this.manager.isRunning) {
       this.collectionStartedAt = performance.now()
     }
@@ -469,6 +470,14 @@ export class PerformanceMonitorCore {
     } else if (this.consumers.size === 0 && this.manager.isRunning) {
       this.#stopContainerObservation()
       this.manager.stop()
+      this.#endCollectionSegment()
+    }
+  }
+
+  /** Bank the elapsed time of the current run so retained metrics keep their full measurement window. */
+  #endCollectionSegment(): void {
+    if (this.collectionStartedAt !== null) {
+      this.accumulatedCollectionMs += performance.now() - this.collectionStartedAt
       this.collectionStartedAt = null
     }
   }

@@ -62,6 +62,20 @@ function getReportResponses(): {requestId: string; storyId?: string; report: unk
     .map((call: unknown[]) => call[1] as {requestId: string; storyId?: string; report: unknown; reason?: string})
 }
 
+/** Pin `performance.now()` to a controllable value without faking any other timer. */
+function mockPerformanceNow(initial: number): {set: (value: number) => void; restore: () => void} {
+  let now = initial
+  const spy = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  return {
+    set: value => {
+      now = value
+    },
+    restore: () => {
+      spy.mockRestore()
+    },
+  }
+}
+
 function waitForFrames(count = 3): Promise<void> {
   return new Promise(resolve => {
     let remaining = count
@@ -618,6 +632,43 @@ describe('v2 test API, headless collection, React profiler composition, and repo
     })
   })
 
+  describe('report snapshot freshness', () => {
+    it('refreshes the throttled DOM element count before evaluating getStoryPerformanceReport()', () => {
+      enableHeadlessCollection()
+      const canvas = document.createElement('div')
+      withPerformanceMonitor(() => '<div />', makeCtx({id: 'report--fresh-dom-count', canvasElement: canvas}))
+
+      // The observer's 500 ms throttle has not fired yet, so only a forced refresh sees these nodes
+      canvas.append(document.createElement('span'), document.createElement('span'))
+
+      expect(getStoryPerformanceReport()?.metrics.domElements).toBe(2)
+    })
+
+    it('keeps earlier collection time in measurement.windowMs after collection stops and resumes', () => {
+      const clock = mockPerformanceNow(1_000)
+      try {
+        withPerformanceMonitor(() => '<div />', makeCtx({id: 'report--resumed-window'}))
+
+        enableHeadlessCollection()
+        clock.set(1_500)
+        disableHeadlessCollection()
+
+        // Time while stopped must not count toward the window
+        clock.set(5_000)
+        enableHeadlessCollection()
+        clock.set(5_200)
+
+        expect(getStoryPerformanceReport()?.measurement.windowMs).toBe(700)
+
+        previewCore.getActiveCore()?.reset()
+        clock.set(5_300)
+        expect(getStoryPerformanceReport()?.measurement.windowMs).toBe(100)
+      } finally {
+        clock.restore()
+      }
+    })
+  })
+
   describe('PERF_EVENTS.REQUEST_REPORT channel RPC', () => {
     it('responds immediately when collectMs is 0 without starting collectors and marks insufficient-data', () => {
       const storyId = 'rpc--immediate'
@@ -734,7 +785,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
     })
 
     it('honors collectMs window even when headless collection is already active and supports reset: true', () => {
-      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'performance']})
 
       const storyId = 'rpc--already-active'
       enableHeadlessCollection()
@@ -810,6 +861,35 @@ describe('v2 test API, headless collection, React profiler composition, and repo
           }) as unknown,
         },
       ])
+    })
+
+    it('reports actual elapsed windowMs for a fresh windowed request whose timer fires late', () => {
+      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+      const clock = mockPerformanceNow(1_000)
+      try {
+        const storyId = 'rpc--delayed-window'
+        withPerformanceMonitor(() => '<div />', makeCtx({id: storyId}))
+        const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
+
+        mockChannel.emit.mockClear()
+        handleRequestReport({requestId: 'req-delayed', collectMs: 100})
+
+        // The 100 ms timer is delivered 650 ms after it was requested (e.g. a blocked main thread)
+        clock.set(1_650)
+        vi.advanceTimersByTime(100)
+
+        expect(getReportResponses()).toEqual([
+          {
+            requestId: 'req-delayed',
+            storyId,
+            report: expect.objectContaining({
+              measurement: expect.objectContaining({collecting: true, windowMs: 650}) as unknown,
+            }) as unknown,
+          },
+        ])
+      } finally {
+        clock.restore()
+      }
     })
 
     it('emits reason: story-changed immediately for pending report requests when stop() is called', () => {
