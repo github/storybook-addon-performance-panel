@@ -158,7 +158,7 @@ interface StoryReportingLike {
   }) => void | Promise<void>
 }
 
-function waitForAnimationFrames(minFrames: number, isReady?: () => boolean): Promise<void> {
+function waitForAnimationFrames(minFrames: number, isReady: () => boolean): Promise<void> {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
     return Promise.resolve()
   }
@@ -185,7 +185,7 @@ function waitForAnimationFrames(minFrames: number, isReady?: () => boolean): Pro
       rafId = null
       if (settled) return
       remaining -= 1
-      if (remaining <= 0 && (!isReady || isReady())) {
+      if (remaining <= 0 && isReady()) {
         finish()
       } else {
         rafId = requestAnimationFrame(step)
