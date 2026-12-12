@@ -18,7 +18,8 @@
 import type {Decorator} from '@storybook/react'
 import {memo, Profiler, useCallback} from 'react'
 
-import {getActiveCore} from '../core/preview-core'
+import type {PerformancePanelParameters} from '../core/performance-types'
+import {getActiveCore, shouldSkipInHeadlessTestRunner} from '../core/preview-core'
 
 // ============================================================================
 // React Profiler Bridge
@@ -78,8 +79,8 @@ const ReactProfilerBridge = memo(function ReactProfilerBridge({
  * It layers on top of the universal decorator to add React-specific metrics.
  */
 export const withReactProfiler: Decorator = (Story, ctx) => {
-  const params = ctx.parameters.performancePanel as {disable?: boolean} | undefined
-  if (params?.disable) {
+  const params = ctx.parameters.performancePanel as PerformancePanelParameters | undefined
+  if (params?.disable || shouldSkipInHeadlessTestRunner(params)) {
     return <Story />
   }
 

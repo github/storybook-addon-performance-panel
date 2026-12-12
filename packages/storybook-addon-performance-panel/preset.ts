@@ -12,7 +12,8 @@
  */
 
 import {randomUUID} from 'crypto'
-import {dirname, join} from 'path'
+import {realpathSync} from 'fs'
+import {dirname, join, resolve} from 'path'
 import {fileURLToPath} from 'url'
 
 import {
@@ -369,15 +370,73 @@ function getAddonDir(): string {
   return dirname(fileURLToPath(import.meta.url))
 }
 
+/** Minimal shape of a loaded Storybook preset entry in `options.presetsList`. */
+interface LoadedPresetLike {
+  preset?: {
+    managerEntries?: unknown
+  }
+}
+
+/** Minimal subset of Storybook preset options passed to `managerEntries`. */
+export interface ManagerEntriesOptions {
+  presetsList?: LoadedPresetLike[]
+}
+
+function normalizeEntryPath(filePath: string): string {
+  const resolved = resolve(filePath)
+  try {
+    return realpathSync(resolved)
+  } catch {
+    return resolved
+  }
+}
+
+function hasManagerEntry(entries: readonly unknown[], normalizedTarget: string): boolean {
+  return entries.some(item => typeof item === 'string' && normalizeEntryPath(item) === normalizedTarget)
+}
+
 /**
  * Manager entries for the addon.
  * These are loaded in Storybook's manager (the UI frame).
  *
  * @param entry - Existing manager entries from other addons/presets
+ * @param options - Storybook preset options (including `presetsList` for auto-discovery deduplication)
  * @returns Array of manager entry paths including this addon's manager
  */
-export function managerEntries(entry: string[] = []): string[] {
-  return [...entry, join(getAddonDir(), 'manager.js')]
+export function managerEntries(this: unknown, entry: string[] = [], options?: ManagerEntriesOptions): string[] {
+  const managerPath = join(getAddonDir(), 'manager.js')
+  const normalizedTarget = normalizeEntryPath(managerPath)
+
+  if (hasManagerEntry(entry, normalizedTarget)) {
+    return [...entry]
+  }
+
+  // Storybook 11 auto-discovers `./manager` from package.json exports and appends it
+  // in a virtual preset AFTER sub-presets (including this file) run. Skip adding it
+  // here only when a preset scheduled *after* this hook will append the same entry;
+  // earlier presets have already run and their net result is reflected in `entry`.
+  const presetsList = options?.presetsList
+  let selfIndex = -1
+  if (presetsList) {
+    if (this !== undefined) {
+      selfIndex = presetsList.findIndex(loaded => loaded.preset === this)
+    }
+    if (selfIndex < 0) {
+      selfIndex = presetsList.findIndex(loaded => loaded.preset?.managerEntries === managerEntries)
+    }
+  }
+  const remainingPresets = selfIndex >= 0 ? presetsList?.slice(selfIndex + 1) : presetsList
+
+  const alreadyScheduled = remainingPresets?.some(loaded => {
+    const presetEntries = loaded.preset?.managerEntries
+    return Array.isArray(presetEntries) && hasManagerEntry(presetEntries, normalizedTarget)
+  })
+
+  if (alreadyScheduled) {
+    return [...entry]
+  }
+
+  return [...entry, managerPath]
 }
 
 /**

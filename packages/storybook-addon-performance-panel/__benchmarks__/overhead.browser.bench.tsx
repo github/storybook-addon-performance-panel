@@ -2,7 +2,7 @@ import type {ReactNode} from 'react'
 import {flushSync} from 'react-dom'
 import {createRoot, type Root} from 'react-dom/client'
 import {addons} from 'storybook/preview-api'
-import {afterAll, type BenchCompareOptions, describe, test, vi} from 'vitest'
+import {afterAll, beforeAll, type BenchCompareOptions, describe, test, vi} from 'vitest'
 
 import {ATTRIBUTION_ENTRY_LIMIT, ATTRIBUTION_SOURCE_LIMIT} from '../collectors/attribution'
 import {OverheadTelemetry} from '../core/overhead-telemetry'
@@ -333,9 +333,14 @@ describe('maximum attribution payload', () => {
   })
 })
 
+beforeAll(() => {
+  vi.stubGlobal('__STORYBOOK_PREVIEW__', {})
+})
+
 afterAll(async () => {
   await runTelemetryProbe()
   const payloadTelemetry = new OverheadTelemetry()
   payloadTelemetry.measureSerialization(createMaxAttributionPayload())
   console.info('MAX_ATTRIBUTION_PAYLOAD_TELEMETRY', JSON.stringify(payloadTelemetry.snapshot().serialization))
+  vi.unstubAllGlobals()
 })

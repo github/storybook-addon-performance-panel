@@ -105,7 +105,7 @@ context.reporting.addReport({
 })
 ```
 
-`@storybook/addon-vitest` captures these reports under `task.meta.reports`. Customize per-story or global thresholds with `parameters.performancePanel.budgets` (either a numeric hard error threshold or `{ warning, error }`; warning-only overrides above a metric's default error bound disable the error tier for that metric) and set `failOnError: true` to throw on error-threshold findings in headless / Vitest test runs (without crashing interactive `storybook dev`) so CI pipelines and `@storybook/addon-mcp` `test-run` surface performance regressions.
+`@storybook/addon-vitest` captures these reports under `task.meta.reports`. Customize per-story or global thresholds with `parameters.performancePanel.budgets` (either a numeric hard error threshold or `{ warning, error }`; warning-only overrides above a metric's default error bound disable the error tier for that metric) and set `failOnError: true` to throw on error-threshold findings in headless / Vitest test runs (without crashing interactive `storybook dev`) so CI pipelines and `@storybook/addon-mcp` `test-run` surface performance regressions. In headless Vitest runs without `report: true` or `enableHeadlessCollection()` (enabled before render, e.g. in `beforeEach` or `vitest.setup.ts`), both `withPerformanceMonitor` and `withReactProfiler` take a zero-cost no-op path so the addon can remain registered in `.storybook/main.ts` without per-story overhead.
 
 ### Browser bridge for Playwright MCP and Chrome DevTools MCP
 

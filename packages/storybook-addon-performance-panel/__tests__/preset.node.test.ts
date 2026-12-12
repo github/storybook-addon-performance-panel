@@ -106,6 +106,72 @@ describe('preset', () => {
 
       expect(result).toEqual([expectedManagerPath])
     })
+
+    it('skips appending manager.js when it is already present in entry', () => {
+      const expectedManagerPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'manager.js')
+      const nonNormalizedPath = `${dirname(expectedManagerPath)}/./manager.js`
+      const existing = ['other-addon/manager.js', nonNormalizedPath]
+
+      const result = managerEntries(existing)
+
+      expect(result).toEqual(existing)
+      expect(result).not.toBe(existing)
+      expect(result).toHaveLength(2)
+      expect(result).not.toContain(expectedManagerPath)
+    })
+
+    it('skips appending manager.js when Storybook auto-discovery already scheduled it in options.presetsList', () => {
+      const expectedManagerPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'manager.js')
+      const existing = ['other-addon/manager.js']
+
+      const result = managerEntries(existing, {
+        presetsList: [{preset: {managerEntries: () => []}}, {preset: {managerEntries: [expectedManagerPath]}}],
+      })
+
+      expect(result).toEqual(['other-addon/manager.js'])
+    })
+
+    it('still appends manager.js when options.presetsList only contains other addons', () => {
+      const expectedManagerPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'manager.js')
+      const existing = ['other-addon/manager.js']
+
+      const result = managerEntries(existing, {
+        presetsList: [{preset: {managerEntries: ['/some/other/addon/manager.js']}}],
+      })
+
+      expect(result).toEqual(['other-addon/manager.js', expectedManagerPath])
+    })
+
+    it('still appends manager.js when an earlier preset had it but a later filter removed it', () => {
+      const expectedManagerPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'manager.js')
+
+      const result = managerEntries([], {
+        presetsList: [
+          {preset: {managerEntries: [expectedManagerPath]}},
+          {preset: {managerEntries: () => []}},
+          {preset: {managerEntries}},
+        ],
+      })
+
+      expect(result).toEqual([expectedManagerPath])
+    })
+
+    it('uses bound preset identity when the preset is loaded twice with an intervening filter', () => {
+      const expectedManagerPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'manager.js')
+      const firstPreset = {managerEntries}
+      const secondPreset = {managerEntries}
+
+      const result = managerEntries.call(secondPreset, [], {
+        presetsList: [
+          {preset: firstPreset},
+          {preset: {managerEntries: [expectedManagerPath]}},
+          {preset: {managerEntries: () => []}},
+          {preset: secondPreset},
+        ],
+      })
+
+      expect(result).toEqual([expectedManagerPath])
+    })
   })
 
   describe('experimental_devServer and experimental_serverChannel', () => {

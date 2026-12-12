@@ -27,7 +27,13 @@ import {
   type PerformanceReportSummary,
   summarizePerformanceReport,
 } from './performance-report'
-import {PERF_EVENTS, type PerformanceBudgets, type PerformanceMetrics, type ReactMetrics} from './performance-types'
+import {
+  PERF_EVENTS,
+  type PerformanceBudgets,
+  type PerformanceMetrics,
+  type PerformancePanelParameters,
+  type ReactMetrics,
+} from './performance-types'
 
 // ============================================================================
 // Timing Constants
@@ -41,6 +47,9 @@ const SPARKLINE_SAMPLE_INTERVAL_MS = 200
 
 /** Maximum on-demand collection window for channel report requests (ms) */
 const MAX_REPORT_COLLECT_MS = 5_000
+
+/** Maximum time (ms) to wait for #storybook-root to appear once collection starts. */
+const ROOT_DISCOVERY_TIMEOUT_MS = 5_000
 
 // ============================================================================
 // Public Types
@@ -188,6 +197,9 @@ export class PerformanceMonitorCore {
   private pendingReportRequests = new Map<ReturnType<typeof setTimeout>, string>()
   private containerElement: HTMLElement | null = null
   private containerCleanup: (() => void) | null = null
+  private rootObserver: MutationObserver | null = null
+  private rootDiscoveryTimeoutId: ReturnType<typeof setTimeout> | null = null
+  private autoDiscoverRoot = false
   private channelCleanups: (() => void)[] = []
   private consumers = new Set<CollectionConsumer>()
   private isStarted = false
@@ -203,6 +215,7 @@ export class PerformanceMonitorCore {
     this.manager = new CollectorManager({
       overheadTelemetry,
       onProfilerUpdate: (profilerStoryId, id, metrics) => {
+        if (!this.consumers.has('panel')) return
         const payload = {id, metrics, storyId: profilerStoryId}
         this.overheadTelemetry?.measureSerialization(payload)
         addons.getChannel().emit(PERF_EVENTS.PROFILER_UPDATE, payload)
@@ -245,6 +258,12 @@ export class PerformanceMonitorCore {
 
   /** Immediately recalculate container metrics (such as DOM element count). */
   refreshContainerMetrics(): void {
+    if (!this.containerElement && this.autoDiscoverRoot && typeof document !== 'undefined') {
+      const existing = document.getElementById('storybook-root')
+      if (existing) {
+        this.observeContainer(existing)
+      }
+    }
     this.manager.refreshContainerMetrics()
   }
 
@@ -357,8 +376,7 @@ export class PerformanceMonitorCore {
       }
     }
 
-    const handleRequestMetrics = () => {
-      emitMetrics()
+    const emitProfilers = () => {
       for (const id of this.manager.getProfilerIds()) {
         const metrics = this.manager.getProfilerMetrics(id)
         if (metrics) {
@@ -366,6 +384,13 @@ export class PerformanceMonitorCore {
           this.overheadTelemetry?.measureSerialization(payload)
           channel.emit(PERF_EVENTS.PROFILER_UPDATE, payload)
         }
+      }
+    }
+
+    const handleRequestMetrics = () => {
+      emitMetrics()
+      if (this.consumers.has('panel')) {
+        emitProfilers()
       }
     }
 
@@ -377,6 +402,7 @@ export class PerformanceMonitorCore {
       if (visible) {
         this.acquireCollection('panel')
         emitMetrics()
+        emitProfilers()
         this.#startLiveUpdates(emitMetrics)
       } else {
         this.#stopLiveUpdates()
@@ -418,6 +444,7 @@ export class PerformanceMonitorCore {
     this.consumers.clear()
     this.isStarted = false
     this.#stopLiveUpdates()
+    this.#stopRootDiscovery()
     this.#stopContainerObservation()
     this.manager.stop()
     this.#endCollectionSegment()
@@ -427,6 +454,7 @@ export class PerformanceMonitorCore {
     }
     this.channelCleanups = []
 
+    this.autoDiscoverRoot = false
     this.containerElement = null
   }
 
@@ -463,8 +491,13 @@ export class PerformanceMonitorCore {
     if (this.consumers.size > 0 && !this.manager.isRunning) {
       this.manager.start()
       this.collectionStartedAt = performance.now()
-      this.#startContainerObservation()
+      if (this.containerElement) {
+        this.#startContainerObservation()
+      } else {
+        this.#startRootDiscovery()
+      }
     } else if (this.consumers.size === 0 && this.manager.isRunning) {
+      this.#stopRootDiscovery()
       this.#stopContainerObservation()
       this.manager.stop()
       this.#endCollectionSegment()
@@ -514,11 +547,71 @@ export class PerformanceMonitorCore {
     this.containerCleanup = null
   }
 
+  #startRootDiscovery(): void {
+    if (
+      !this.autoDiscoverRoot ||
+      this.consumers.size === 0 ||
+      this.containerElement ||
+      this.rootObserver ||
+      typeof document === 'undefined'
+    ) {
+      return
+    }
+
+    const existing = document.getElementById('storybook-root')
+    if (existing) {
+      this.observeContainer(existing)
+      return
+    }
+
+    const observer = new MutationObserver(() => {
+      const root = document.getElementById('storybook-root')
+      if (root) {
+        this.#stopRootDiscovery()
+        this.observeContainer(root)
+      }
+    })
+
+    observer.observe(document.body, {childList: true, subtree: true})
+    this.rootObserver = observer
+    this.rootDiscoveryTimeoutId = setTimeout(() => {
+      this.#stopRootDiscovery()
+    }, ROOT_DISCOVERY_TIMEOUT_MS)
+  }
+
+  #stopRootDiscovery(): void {
+    this.rootObserver?.disconnect()
+    this.rootObserver = null
+    if (this.rootDiscoveryTimeoutId !== null) {
+      clearTimeout(this.rootDiscoveryTimeoutId)
+      this.rootDiscoveryTimeoutId = null
+    }
+  }
+
+  /**
+   * Enable fallback discovery of `#storybook-root` when no `canvasElement` is supplied.
+   * Synchronous lookup runs immediately; the `MutationObserver` fallback only attaches
+   * while a consumer holds an active collection lease.
+   */
+  enableRootDiscovery(): void {
+    this.autoDiscoverRoot = true
+    if (this.containerElement || typeof document === 'undefined') return
+
+    const existing = document.getElementById('storybook-root')
+    if (existing) {
+      this.observeContainer(existing)
+      return
+    }
+
+    this.#startRootDiscovery()
+  }
+
   /**
    * Register a DOM container for element counting and mutation tracking.
    * Observation is active only while at least one consumer holds a lease.
    */
   observeContainer(element: HTMLElement): () => void {
+    this.#stopRootDiscovery()
     if (this.containerElement !== element) {
       this.#stopContainerObservation()
       this.containerElement = element
@@ -598,12 +691,33 @@ export function ensureReportChannelListener(): void {
 }
 
 /**
+ * Returns true when running inside a headless Vitest test runner where no
+ * Storybook manager UI or dev-server channel can attach (e.g.
+ * `@storybook/addon-vitest` or portable stories in Vitest).
+ */
+export function isHeadlessTestRunner(): boolean {
+  return (
+    ('__vitest_worker__' in globalThis || '__vitest_browser_runner__' in globalThis) &&
+    !('__STORYBOOK_PREVIEW__' in globalThis)
+  )
+}
+
+/**
+ * Returns true when decorators should take the zero-cost no-op path: running in
+ * a headless Vitest test runner with neither global headless collection nor
+ * per-story `parameters.performancePanel.report` enabled.
+ */
+export function shouldSkipInHeadlessTestRunner(params: PerformancePanelParameters | undefined): boolean {
+  return isHeadlessTestRunner() && !isHeadlessCollectionEnabled() && !params?.report
+}
+
+/**
  * Best-effort preview channel listener registration for module load so direct
  * docs-page loads (where story decorators never run) still respond to
  * `REQUEST_REPORT` with `reason: 'no-active-story'`.
  */
 export function installPreviewReportListener(): void {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined' || isHeadlessTestRunner()) return
   try {
     ensureReportChannelListener()
   } catch {
