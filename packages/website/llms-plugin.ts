@@ -94,6 +94,34 @@ export function mdxToMarkdown(source: string): string {
   return `${output.join('\n')}\n`
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Rewrites site-relative docs links (`docs/setup`, `/docs/setup#x`, `${prefix}docs/setup`) to the
+ * emitted Markdown URL so they resolve from `docs/*.md` and from llms-full.txt.
+ */
+export function rewriteDocLinks(markdown: string, prefix: string, slugs: readonly string[]): string {
+  const linkRe = new RegExp(`\\]\\((?:${escapeRegExp(prefix)}|/)?docs/([a-z0-9-]+)(#[^)\\s]*)?\\)`, 'g')
+  const known = new Set(slugs)
+  let inFence = false
+
+  return markdown
+    .split('\n')
+    .map(line => {
+      if (FENCE_RE.test(line)) {
+        inFence = !inFence
+        return line
+      }
+      if (inFence) return line
+      return line.replace(linkRe, (match, slug: string, hash: string | undefined) =>
+        known.has(slug) ? `](${prefix}docs/${slug}.md${hash ?? ''})` : match,
+      )
+    })
+    .join('\n')
+}
+
 interface LlmsBundle {
   llmsTxt: string
   llmsFullTxt: string
@@ -106,7 +134,11 @@ function buildLlmsBundle(contentDir: string, prefix: string): LlmsBundle {
 
   for (const doc of DOCS) {
     const raw = readFileSync(resolve(contentDir, doc.file), 'utf8')
-    const markdown = mdxToMarkdown(raw)
+    const markdown = rewriteDocLinks(
+      mdxToMarkdown(raw),
+      prefix,
+      DOCS.map(entry => entry.slug),
+    )
     docs.set(doc.slug, markdown)
     sections.push(markdown.trim())
   }
