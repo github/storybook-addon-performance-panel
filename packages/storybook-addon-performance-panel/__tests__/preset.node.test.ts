@@ -207,7 +207,7 @@ describe('preset', () => {
       expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
     })
 
-    it('returns 404 JSON after grace window when a single disabled preview responds with report: null', () => {
+    it('returns 404 JSON at the overall deadline when a single disabled preview responds with report: null', () => {
       const channel = new FakeServerChannel()
       const handler = createReportMiddleware(() => channel)
       const req = new FakeRequest(PERFORMANCE_REPORT_ENDPOINT)
@@ -219,7 +219,7 @@ describe('preset', () => {
       channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report: null, reason: 'no-active-story'})
 
       expect(res.writableEnded).toBe(false)
-      vi.advanceTimersByTime(149)
+      vi.advanceTimersByTime(1_999)
       expect(res.writableEnded).toBe(false)
       vi.advanceTimersByTime(1)
 
@@ -229,7 +229,7 @@ describe('preset', () => {
       expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
     })
 
-    it('lets an active tab beat a disabled tab null response within the grace window', () => {
+    it('lets an active tab beat a disabled tab null response within the timeout', () => {
       const channel = new FakeServerChannel()
       const handler = createReportMiddleware(() => channel)
       const req = new FakeRequest(PERFORMANCE_REPORT_ENDPOINT)
@@ -244,19 +244,19 @@ describe('preset', () => {
 
       vi.advanceTimersByTime(50)
       const report = {version: 2, storyId: 'button--primary', status: 'passed', findings: []}
-      // Active tab responds within grace window
+      // Active tab responds shortly after
       channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, storyId: 'button--primary', report})
 
       expect(res.statusCode).toBe(200)
       expect(res.json()).toEqual(report)
       expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
 
-      // Advancing past grace window does not overwrite response
-      vi.advanceTimersByTime(500)
+      // Advancing past the deadline does not overwrite response
+      vi.advanceTimersByTime(5_000)
       expect(res.endCalls).toBe(1)
     })
 
-    it('defers null 404 grace window by collectMs so a disabled tab does not abort an active tab collecting window', () => {
+    it('keeps a null 404 pending so a slow active tab can still win 200 well after the null response', () => {
       const channel = new FakeServerChannel()
       const handler = createReportMiddleware(() => channel)
       const req = new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500`)
@@ -267,15 +267,63 @@ describe('preset', () => {
       const {requestId} = getLastReportRequest(channel)
       channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report: null, reason: 'no-active-story'})
 
-      vi.advanceTimersByTime(499)
+      // Well past collectMs + 150ms; the request must stay open and must not cancel other tabs
+      vi.advanceTimersByTime(2_000)
       expect(res.writableEnded).toBe(false)
+      expect(channel.emitted.some(entry => entry.eventName === PERF_EVENTS.CANCEL_REPORT)).toBe(false)
 
       const report = {version: 2, storyId: 'button--primary', status: 'passed', findings: []}
-      vi.advanceTimersByTime(1)
       channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, storyId: 'button--primary', report})
 
       expect(res.statusCode).toBe(200)
       expect(res.json()).toEqual(report)
+    })
+
+    it('returns 200 when a 404 from one tab is followed by a 200 from another tab within the timeout', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+      const res = createFakeResponse()
+
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?storyId=button--primary`), res)
+      const {requestId} = getLastReportRequest(channel)
+
+      // Non-matching tab answers immediately with a negative response
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId,
+        storyId: 'card--default',
+        report: null,
+        reason: 'story-mismatch',
+      })
+
+      // Matching preview was blocked for a while, but is still inside the 2s default timeout
+      vi.advanceTimersByTime(1_900)
+      expect(res.writableEnded).toBe(false)
+
+      const report = {version: 2, storyId: 'button--primary', status: 'passed', findings: []}
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, storyId: 'button--primary', report})
+
+      expect(res.statusCode).toBe(200)
+      expect(res.json()).toEqual(report)
+      expect(res.endCalls).toBe(1)
+    })
+
+    it('returns a lone 404 at the overall deadline (timeout + collectMs), not earlier', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+      const res = createFakeResponse()
+
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?timeout=1000&collectMs=200`), res)
+      const {requestId} = getLastReportRequest(channel)
+
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report: null, reason: 'no-active-story'})
+
+      vi.advanceTimersByTime(1_199)
+      expect(res.writableEnded).toBe(false)
+      vi.advanceTimersByTime(1)
+
+      expect(res.statusCode).toBe(404)
+      expect(res.json()).toEqual({error: expect.any(String) as unknown})
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
     })
 
     it('forwards storyId and reset query params on REQUEST_REPORT when the reset header is present', () => {
@@ -518,7 +566,9 @@ describe('preset', () => {
         reason: 'story-mismatch',
       })
 
-      vi.advanceTimersByTime(150)
+      vi.advanceTimersByTime(1_999)
+      expect(res.writableEnded).toBe(false)
+      vi.advanceTimersByTime(1)
 
       expect(res.statusCode).toBe(404)
       expect(res.json()).toEqual({
@@ -532,7 +582,7 @@ describe('preset', () => {
       const channel = new FakeServerChannel()
       const handler = createReportMiddleware(() => channel)
 
-      // No tab matches -> 404 with reason: 'story-mismatch' after grace window
+      // No tab matches -> 404 with reason: 'story-mismatch' at the overall deadline
       const notFoundRes = createFakeResponse()
       handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?storyId=button--primary`), notFoundRes)
       const notFoundRequestId = getLastReportRequest(channel).requestId
@@ -545,7 +595,7 @@ describe('preset', () => {
       })
       expect(notFoundRes.writableEnded).toBe(false)
 
-      vi.advanceTimersByTime(149)
+      vi.advanceTimersByTime(1_999)
       expect(notFoundRes.writableEnded).toBe(false)
       vi.advanceTimersByTime(1)
 
@@ -557,7 +607,7 @@ describe('preset', () => {
       })
       expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
 
-      // Another tab matches within grace window -> 200
+      // Another tab matches before the deadline -> 200
       const matchRes = createFakeResponse()
       handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?storyId=button--primary`), matchRes)
       const matchRequestId = getLastReportRequest(channel).requestId

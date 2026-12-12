@@ -284,7 +284,12 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
       if (!pendingFailure || priority > pendingFailure.priority) {
         pendingFailure = {priority, statusCode, body}
       }
-      scheduleFailureGrace(collectMs + NULL_GRACE_MS)
+      // Only 409s come from the tab that was actually collecting, so they may settle early. 404s come from
+      // docs or non-matching tabs that answer immediately; finishing on them would cancel another tab's
+      // still-pending valid report, so they wait for the overall deadline.
+      if (priority === FAILURE_PRIORITY.STORY_CHANGED) {
+        scheduleFailureGrace(collectMs + NULL_GRACE_MS)
+      }
     }
 
     const handleResponse = (payload?: unknown) => {
