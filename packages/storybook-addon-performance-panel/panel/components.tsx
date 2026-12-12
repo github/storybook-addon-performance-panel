@@ -1,4 +1,4 @@
-import {styled} from 'storybook/theming'
+import {styled} from 'storybook/theming/emotion'
 /**
  * Styled components using Storybook's theming system.
  * All styles adapt to Storybook's light/dark theme automatically.

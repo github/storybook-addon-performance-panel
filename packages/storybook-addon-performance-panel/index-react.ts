@@ -1,13 +1,26 @@
 /**
- * @fileoverview React-Specific Exports for Performance Monitor Addon
+ * @fileoverview React Preview Addon Entry
  *
- * Provides React-specific components for manual profiling usage.
+ * Includes the universal browser-level performance monitor decorator plus
+ * the React.Profiler decorator for React render profiling.
  * Requires `react` and `@storybook/react` as peer dependencies.
  *
- * @module react
- *
  * @example
- * import { ProfiledComponent, PerformanceProvider } from '@github-ui/storybook-addon-performance-panel/components'
+ * // In .storybook/preview.ts (for React projects)
+ * import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel/react'
+ *
+ * const preview = definePreview({
+ *   addons: [addonPerformancePanel()],
+ * })
+ *
+ * @module react
  */
-export {PerformanceProvider, ProfiledComponent} from './react/performance-decorator'
-export {ReactProfilerWrapper} from './react/react-profiler-wrapper'
+import {definePreviewAddon} from 'storybook/internal/csf'
+
+import addonAnnotations from './preview-react'
+
+const start = () => definePreviewAddon(addonAnnotations)
+export default start
+
+export {withReactProfiler} from './decorators/react'
+export * from './index'

@@ -8,20 +8,29 @@
  * Unlike the React-specific decorator, this version:
  * - Does NOT wrap the story output (returns it as-is)
  * - Does NOT use React.Profiler (React profiling metrics won't be collected)
- * - Observes the Storybook root element for DOM counting
+ * - Observes Storybook's canvas element (falling back to `#storybook-root`) for DOM counting
  * - Works with any framework renderer
  *
- * For React projects, use the default `preview` entry instead, which includes
- * React.Profiler integration for richer React-specific metrics.
+ * For React projects, use the `@github-ui/storybook-addon-performance-panel/react`
+ * entry instead, which includes React.Profiler integration for richer
+ * React-specific metrics.
  *
  * @module performance-decorator-universal
- * @see {@link ./preview-core.ts} - The core lifecycle management
- * @see {@link ./performance-decorator.tsx} - React-specific decorator with Profiler support
+ * @see {@link ../core/preview-core.ts} - The core lifecycle management
+ * @see {@link ./react.tsx} - React-specific decorator with Profiler support
  */
 
-import type {DecoratorFunction, Renderer} from 'storybook/internal/types'
+import type {DecoratorFunction, Renderer, StoryContext} from 'storybook/internal/types'
 
-import {getActiveCore, PerformanceMonitorCore, setActiveCore} from '../core/preview-core'
+import {formatPerformanceFindings} from '../core/performance-report'
+import type {PerformancePanelParameters} from '../core/performance-types'
+import {
+  ensureReportChannelListener,
+  getActiveCore,
+  isHeadlessCollectionEnabled,
+  PerformanceMonitorCore,
+  setActiveCore,
+} from '../core/preview-core'
 
 // ============================================================================
 // Root Element Discovery
@@ -30,8 +39,26 @@ import {getActiveCore, PerformanceMonitorCore, setActiveCore} from '../core/prev
 /** Maximum time (ms) to wait for #storybook-root to appear in the DOM. */
 const ROOT_DISCOVERY_TIMEOUT_MS = 5_000
 
+/** Maximum settle wait (ms) for `afterEachPerformanceReport`. */
+const MAX_SETTLE_MS = 5_000
+
+/** Fallback timeout (ms) when waiting for animation frames in throttled/hidden tabs. */
+const RAF_SETTLE_FALLBACK_MS = 500
+
 /**
- * Wait for `#storybook-root` to appear in the DOM, then call `onFound`.
+ * Return Storybook's `canvasElement` when it is a usable container, else null.
+ * `document.body` is excluded because `play()` may default to it, and observing
+ * the whole body would count unrelated DOM.
+ */
+function getCanvasElement(canvasElement: unknown): HTMLElement | null {
+  if (typeof HTMLElement === 'undefined') return null
+  if (!(canvasElement instanceof HTMLElement) || canvasElement === document.body) return null
+  return canvasElement
+}
+
+/**
+ * Fallback when no usable `canvasElement` is provided: wait for
+ * `#storybook-root` to appear in the DOM, then call `onFound`.
  *
  * Uses a MutationObserver on `document.body` to catch async-mounting
  * frameworks (Vue, Svelte, Web Components) where the root element may
@@ -84,7 +111,7 @@ function waitForStorybookRoot(core: PerformanceMonitorCore, onFound: (root: HTML
  * @example
  * // In .storybook/preview.ts (for non-React frameworks)
  * import type { Preview } from 'storybook'
- * import { withPerformanceMonitor } from '@github-ui/storybook-addon-performance-panel/preview-universal'
+ * import { withPerformanceMonitor } from '@github-ui/storybook-addon-performance-panel'
  *
  * const preview: Preview = {
  *   decorators: [withPerformanceMonitor],
@@ -92,9 +119,17 @@ function waitForStorybookRoot(core: PerformanceMonitorCore, onFound: (root: HTML
  * export default preview
  */
 export const withPerformanceMonitor: DecoratorFunction = (storyFn, ctx): Renderer['storyResult'] => {
-  const params = ctx.parameters.performancePanel as {disable?: boolean} | undefined
+  const viewMode: string | undefined = ctx.viewMode
+  if (viewMode && viewMode !== 'story') {
+    ensureReportChannelListener()
+    setActiveCore(null)
+    return storyFn()
+  }
+
+  const params = ctx.parameters.performancePanel as PerformancePanelParameters | undefined
   if (params?.disable) {
     setActiveCore(null)
+    ensureReportChannelListener()
     return storyFn()
   }
 
@@ -102,20 +137,155 @@ export const withPerformanceMonitor: DecoratorFunction = (storyFn, ctx): Rendere
   // The decorator runs on every render — creating a new core each time
   // would stop/restart metrics collection and lose all accumulated data.
   let core = getActiveCore()
+  let isNewCore = false
   if (core?.storyId !== ctx.id) {
+    isNewCore = true
     core = new PerformanceMonitorCore(ctx.id)
     setActiveCore(core)
     core.start()
+  }
 
-    // Observe story root once the framework has mounted into the DOM.
-    // Uses a MutationObserver to handle async-rendering frameworks
-    // (Vue, Svelte, Web Components) where #storybook-root may not be
-    // populated by the next animation frame.
+  // Prefer Storybook's canvasElement (set by portable stories / addon-vitest,
+  // where there is no #storybook-root). Observing on reuse lets a rerun with
+  // a new canvas switch containers.
+  const canvas = getCanvasElement(ctx.canvasElement)
+  if (canvas) {
+    core.observeContainer(canvas)
+  } else if (isNewCore) {
+    // Fall back to waiting for #storybook-root, using a MutationObserver to
+    // handle async-rendering frameworks (Vue, Svelte, Web Components).
     const createdCore = core
     waitForStorybookRoot(createdCore, root => {
       createdCore.observeContainer(root)
     })
   }
 
+  core.setBudgets(params?.budgets)
+
+  if (params?.report === true) {
+    core.acquireCollection('report')
+  }
+
   return storyFn()
+}
+
+interface StoryReportingLike {
+  addReport?: (report: {
+    type: string
+    version: number
+    result: unknown
+    status: 'passed' | 'warning' | 'failed'
+  }) => void | Promise<void>
+}
+
+function waitForAnimationFrames(minFrames: number, isReady: () => boolean): Promise<void> {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    return Promise.resolve()
+  }
+
+  return new Promise(resolve => {
+    let settled = false
+    let remaining = minFrames
+    let rafId: number | null = null
+
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timeoutId)
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId)
+        rafId = null
+      }
+      resolve()
+    }
+
+    const timeoutId = setTimeout(finish, RAF_SETTLE_FALLBACK_MS)
+
+    const step = () => {
+      rafId = null
+      if (settled) return
+      remaining -= 1
+      if (remaining <= 0 && isReady()) {
+        finish()
+      } else {
+        rafId = requestAnimationFrame(step)
+      }
+    }
+    rafId = requestAnimationFrame(step)
+  })
+}
+
+function isTestRunnerContext(): boolean {
+  return isHeadlessCollectionEnabled() || '__vitest_worker__' in globalThis || '__vitest_browser_runner__' in globalThis
+}
+
+/**
+ * Storybook `beforeEach` hook that clears the active core before rerunning
+ * the same story in headless/report mode so stale metrics do not leak across
+ * distinct test executions.
+ *
+ * @experimental
+ */
+export function beforeEachPerformanceReport(context: StoryContext): void {
+  const params = context.parameters.performancePanel as PerformancePanelParameters | undefined
+  if (params?.disable) return
+  if (!isHeadlessCollectionEnabled() && !params?.report) return
+
+  const activeCore = getActiveCore()
+  if (activeCore?.storyId === context.id) {
+    setActiveCore(null)
+  }
+}
+
+/**
+ * Storybook `afterEach` hook that evaluates the active story's performance
+ * metrics and attaches a structured `performance` report via
+ * `context.reporting.addReport` when headless reporting or `parameters.performancePanel.report`
+ * is active.
+ *
+ * @experimental
+ */
+export async function afterEachPerformanceReport(context: StoryContext): Promise<void> {
+  const params = context.parameters.performancePanel as PerformancePanelParameters | undefined
+  if (params?.disable) return
+  if (!isHeadlessCollectionEnabled() && !params?.report) return
+
+  if (getActiveCore()?.storyId !== context.id) return
+
+  const rawSettleMs = typeof params?.settleMs === 'number' && Number.isFinite(params.settleMs) ? params.settleMs : 0
+  const settleMs = Math.max(0, Math.min(MAX_SETTLE_MS, rawSettleMs))
+
+  if (typeof requestAnimationFrame === 'function') {
+    await waitForAnimationFrames(2, () => {
+      const current = getActiveCore()
+      return (
+        current?.storyId !== context.id ||
+        !current.manager.isRunning ||
+        current.manager.computeMetrics().observedFrameIntervals > 0
+      )
+    })
+  }
+  if (settleMs > 0) {
+    await new Promise(resolve => setTimeout(resolve, settleMs))
+  }
+
+  const core = getActiveCore()
+  if (core?.storyId !== context.id) return
+
+  core.refreshContainerMetrics()
+  const report = core.getReport()
+
+  const reporting = context.reporting as StoryReportingLike | undefined
+  if (reporting?.addReport) {
+    await reporting.addReport({
+      type: 'performance',
+      version: 2,
+      result: report,
+      status: report.status === 'insufficient-data' ? 'warning' : report.status,
+    })
+  }
+
+  if (params?.failOnError && report.status === 'failed' && isTestRunnerContext()) {
+    throw new Error(formatPerformanceFindings(report))
+  }
 }

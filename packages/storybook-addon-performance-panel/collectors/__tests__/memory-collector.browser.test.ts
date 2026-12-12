@@ -37,6 +37,47 @@ describe('MemoryCollector', () => {
     })
   })
 
+  describe('resume', () => {
+    it('keeps baseline and peak across stop() and start(), and re-baselines on reset()', () => {
+      let usedHeapMB = 50
+
+      vi.stubGlobal('performance', {
+        // eslint-disable-next-line @typescript-eslint/no-misused-spread
+        ...performance,
+        memory: {
+          get usedJSHeapSize() {
+            return usedHeapMB * 1024 * 1024
+          },
+          totalJSHeapSize: 100 * 1024 * 1024,
+          jsHeapSizeLimit: 200 * 1024 * 1024,
+        },
+        now: performance.now.bind(performance),
+      })
+
+      collector = new MemoryCollector()
+      collector.start()
+
+      usedHeapMB = 80
+      collector.update()
+      collector.stop()
+
+      usedHeapMB = 70
+      collector.start()
+
+      let metrics = collector.getMetrics()
+      expect(metrics.baselineMemoryMB).toBe(50)
+      expect(metrics.peakMemoryMB).toBe(80)
+      expect(metrics.lastMemoryMB).toBe(70)
+
+      collector.reset()
+
+      metrics = collector.getMetrics()
+      expect(metrics.baselineMemoryMB).toBe(70)
+      expect(metrics.peakMemoryMB).toBe(70)
+      expect(metrics.lastMemoryMB).toBe(70)
+    })
+  })
+
   describe('update', () => {
     it('tracks memory changes', () => {
       collector.start()
@@ -101,6 +142,47 @@ describe('MemoryCollector', () => {
 
       const metrics = collector.getMetrics()
       expect(metrics.memoryHistory.length).toBeGreaterThan(0)
+    })
+
+    it('does not skew gcPressure on sub-interval sample() calls while still updating lastMemoryMB', () => {
+      let mockNow = 1000
+      let usedHeapMB = 50
+
+      vi.stubGlobal('performance', {
+        // eslint-disable-next-line @typescript-eslint/no-misused-spread
+        ...performance,
+        memory: {
+          get usedJSHeapSize() {
+            return usedHeapMB * 1024 * 1024
+          },
+          totalJSHeapSize: 100 * 1024 * 1024,
+          jsHeapSizeLimit: 200 * 1024 * 1024,
+        },
+        now: () => mockNow,
+      })
+
+      collector = new MemoryCollector()
+      collector.start()
+
+      // Advance a full 200ms interval with +10MB growth -> 50 MB/s GC pressure
+      mockNow = 1200
+      usedHeapMB = 60
+      collector.sample()
+      expect(collector.getMetrics().gcPressure).toBe(50)
+
+      // Poll 5 times within the next 50ms at steady 60MB -> gcPressure must not decay
+      for (const t of [1210, 1220, 1230, 1240, 1250]) {
+        mockNow = t
+        collector.sample()
+      }
+      expect(collector.getMetrics().gcPressure).toBe(50)
+
+      // Heap jumps to 65MB at t = 1250 -> lastMemoryMB still updates immediately without skewing gcPressure
+      usedHeapMB = 65
+      collector.sample()
+      expect(collector.getMetrics().lastMemoryMB).toBe(65)
+      expect(collector.getMetrics().peakMemoryMB).toBe(65)
+      expect(collector.getMetrics().gcPressure).toBe(50)
     })
   })
 

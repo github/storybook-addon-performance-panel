@@ -1,4 +1,4 @@
-import {convert, ThemeProvider, themes} from 'storybook/theming'
+import {convert, ThemeProvider, themes} from 'storybook/theming/emotion'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {render} from 'vitest-browser-react'
 

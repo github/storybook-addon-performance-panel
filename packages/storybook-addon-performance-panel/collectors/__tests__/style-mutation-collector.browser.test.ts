@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {OverheadTelemetry} from '../../core/overhead-telemetry'
-import {StyleMutationCollector} from '../style-mutation-collector'
+import {DOM_MUTATION_SAMPLE_INTERVAL_MS, StyleMutationCollector} from '../style-mutation-collector'
 
 // Helper to wait for MutationObserver callbacks (microtask)
 const flushMutations = () => new Promise(resolve => setTimeout(resolve, 0))
@@ -88,6 +88,63 @@ describe('StyleMutationCollector', () => {
 
       container.removeChild(parent)
     })
+
+    it('includes pending partial DOM mutations in getMetrics() before the 200ms sample interval elapses', async () => {
+      let mockNow = 10_000
+      vi.spyOn(performance, 'now').mockImplementation(() => mockNow)
+      vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']})
+
+      try {
+        collector.start()
+
+        for (let i = 0; i < 25; i++) {
+          const el = document.createElement('span')
+          container.appendChild(el)
+          container.removeChild(el)
+        }
+        await flushMutations()
+
+        // Advance less than the 200ms sample interval without firing setInterval
+        mockNow += 50
+
+        const metrics = collector.getMetrics()
+        const totalMutations = metrics.domMutationFrames.reduce((sum, count) => sum + count, 0)
+
+        expect(metrics.domMutationFrames.length).toBeGreaterThan(0)
+        expect(totalMutations).toBeGreaterThanOrEqual(50)
+        expect(metrics.domMutationSampleDurationsMs).toHaveLength(metrics.domMutationFrames.length)
+        expect(metrics.domMutationSampleDurationsMs.every(duration => duration > 0)).toBe(true)
+      } finally {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+      }
+    })
+
+    it('includes idle time since the last sample in getMetrics() so it dilutes the mutation rate', async () => {
+      let mockNow = 10_000
+      vi.spyOn(performance, 'now').mockImplementation(() => mockNow)
+      vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']})
+
+      try {
+        collector.start()
+
+        container.appendChild(document.createElement('span'))
+        await flushMutations()
+
+        mockNow += DOM_MUTATION_SAMPLE_INTERVAL_MS
+        vi.advanceTimersByTime(DOM_MUTATION_SAMPLE_INTERVAL_MS)
+
+        // Idle for less than a full interval after the last sample
+        mockNow += 190
+
+        const metrics = collector.getMetrics()
+        expect(metrics.domMutationFrames).toEqual([1, 0])
+        expect(metrics.domMutationSampleDurationsMs).toEqual([DOM_MUTATION_SAMPLE_INTERVAL_MS, 190])
+      } finally {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+      }
+    })
   })
 
   describe('checkThrashing', () => {
@@ -163,6 +220,42 @@ describe('StyleMutationCollector', () => {
       expect(metrics.thrashingScore).toBe(0)
 
       container.removeChild(el)
+    })
+
+    it('re-anchors DOM mutation sample timestamp on reset while running', async () => {
+      let mockNow = 60_000
+      vi.spyOn(performance, 'now').mockImplementation(() => mockNow)
+      vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']})
+
+      try {
+        collector.start()
+
+        // Simulate time passing before reset()
+        mockNow = 120_000
+        collector.reset()
+
+        // Mutate DOM immediately after reset()
+        for (let i = 0; i < 10; i++) {
+          container.appendChild(document.createElement('span'))
+        }
+        await flushMutations()
+
+        // Advance one 200ms sampling interval
+        mockNow += DOM_MUTATION_SAMPLE_INTERVAL_MS
+        vi.advanceTimersByTime(DOM_MUTATION_SAMPLE_INTERVAL_MS)
+
+        const metrics = collector.getMetrics()
+        expect(metrics.domMutationFrames).toEqual([10])
+        expect(metrics.domMutationSampleDurationsMs).toEqual([DOM_MUTATION_SAMPLE_INTERVAL_MS])
+
+        const totalDuration = metrics.domMutationSampleDurationsMs.reduce((sum, d) => sum + d, 0)
+        const totalMutations = metrics.domMutationFrames.reduce((sum, count) => sum + count, 0)
+        const mutationsPerSecond = Math.round((totalMutations * 1000) / totalDuration)
+        expect(mutationsPerSecond).toBe(50)
+      } finally {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+      }
     })
 
     it('ignores style changes outside the story container', async () => {

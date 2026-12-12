@@ -72,6 +72,24 @@ describe('MainThreadCollector', () => {
   })
 
   describe('getMetrics', () => {
+    it('reports longTaskSupported from the supported entry types', () => {
+      expect(collector.getMetrics().longTaskSupported).toBe(false)
+
+      vi.stubGlobal(
+        'PerformanceObserver',
+        class MockPerformanceObserver {
+          static supportedEntryTypes = ['longtask']
+          observe() {
+            /* empty */
+          }
+          disconnect() {
+            /* empty */
+          }
+        },
+      )
+      expect(new MainThreadCollector().getMetrics().longTaskSupported).toBe(true)
+    })
+
     it('returns initial metrics', () => {
       const metrics = collector.getMetrics()
       expect(metrics.longTasks).toBe(0)

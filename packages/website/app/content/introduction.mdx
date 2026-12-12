@@ -3,7 +3,7 @@ import architectureUrl from '../assets/architecture.svg?url'
 
 # storybook-addon-performance-panel
 
-A [Storybook](https://storybook.js.org) addon for **real-time performance monitoring**. It surfaces frame timing, input responsiveness, layout stability, React profiling, memory pressure, and more — directly inside Storybook.
+A [Storybook](https://storybook.js.org) addon for **real-time performance monitoring**. It surfaces frame timing, input responsiveness, layout stability, React profiling, memory pressure, and more directly inside Storybook.
 
 <img src={panelOverviewUrl} width="1276" height="1039" alt="Performance panel showing all metric sections in Storybook" fetchPriority="high" />
 
@@ -11,47 +11,50 @@ The panel appears as **⚡ Performance** at the bottom of Storybook when viewing
 
 ## Why it exists
 
-Performance regressions are hard to catch in code review. This addon gives you a live dashboard while you develop, so you can spot issues before they ship.
+Performance regressions are hard to catch in code review. This addon gives you a live dashboard while you develop, plus headless reporting for CI and MCP tooling, so you can catch issues before they ship.
 
 ## Features
 
-- **Frame timing** — FPS, frame time, dropped frames, jitter, stability
-- **Input responsiveness** — INP, input latency, FID, interaction breakdown with Inspect button
-- **Main thread** — long tasks, TBT, thrashing, DOM churn
-- **Long animation frames** — LoAF count, blocking duration, script attribution (Chrome 123+)
-- **Element timing** — track specific elements with the `elementtiming` attribute
-- **Layout stability** — CLS, forced reflows, style writes
-- **React performance** — mount time, slow updates, P95 duration, render cascades
-- **Memory** — heap usage, delta, GC pressure, compositor layers
+- **Frame timing**: FPS, frame time, inferred drops, jitter, stability
+- **Input responsiveness**: INP, input latency, FID, interaction breakdown (`avgInputDelay`, `avgProcessingTime`, `avgPresentationDelay`) with Inspect button
+- **Main thread**: long tasks, TBT, thrashing, DOM churn
+- **Long animation frames**: LoAF count, blocking duration, forced style/layout attribution, script attribution (Chrome 123+)
+- **Element timing**: track specific elements with the `elementtiming` attribute
+- **Layout stability**: CLS, shift sources, forced layout LoAFs, style writes
+- **React performance**: mount time, slow updates, P95 duration, render cascades
+- **Memory & resources**: heap usage, delta, GC pressure, script resource load time, layer-promotion candidates
+- **Headless CI & MCP**: Vitest `afterEach` reporting, `./test` helpers, `window.__STORYBOOK_PERFORMANCE__`, and `GET /__performance-panel/report`
 
 ## Framework support
 
 | Entry point | Frameworks | React Profiler |
 |-------------|-----------|----------------|
-| Default | React | Included |
-| `./universal` | HTML, Vue, Svelte, Web Components | Hidden |
+| Default (`.`) | HTML, Vue, Svelte, Web Components, any framework | Hidden |
+| `./react` | React | Included |
 
-The **universal** entry collects all browser-level metrics but omits React Profiler data. The React Performance section hides itself automatically.
+The default entry collects all browser-level metrics with no React dependency and hides the React Performance section automatically. `./universal` remains in v2 as a deprecated alias to the default entry.
 
 ## Architecture
 
-<img src={architectureUrl} width="1509" height="530" loading="lazy" alt="Architecture diagram showing the Preview iframe with Performance decorator, Metric collectors, and browser APIs (requestAnimationFrame, PerformanceObservers, MutationObservers, React Profiler) sending metrics via channel.emit to the Performance panel in the Manager UI" />
+<img src={architectureUrl} width="1509" height="530" loading="lazy" alt="Architecture diagram showing the Preview iframe with withPerformanceMonitor and optional withReactProfiler decorators, PerformanceMonitorCore, and browser APIs sending metrics via channel.emit to the Performance panel in the Manager UI" />
 
-The decorator wraps each story in the preview iframe. Collectors gather metrics through browser APIs and send them to the panel through Storybook's channel.
+`withPerformanceMonitor` (and `withReactProfiler` via `./react`) drives `PerformanceMonitorCore` in the preview iframe. Collectors gather metrics through browser APIs and send them to the panel through Storybook's channel.
 
 ## Browser compatibility
 
 | Feature | Chrome and Edge | Firefox | Safari |
 |---------|:---:|:---:|:---:|
 | Core metrics | ✅ | ✅ | ✅ |
-| Memory API | ✅ | — | — |
-| Long animation frames | ✅ 123+ | — | — |
-| Event Timing (INP) | ✅ | ✅ 144+ | — |
-| Element Timing | ✅ | — | — |
+| Memory API | ✅ | - | - |
+| Long animation frames | ✅ 123+ | - | - |
+| Event Timing (INP) | ✅ | ✅ 144+ | - |
+| Element Timing | ✅ | - | - |
 
 Use **Chrome or Edge** for the most complete view while debugging.
 
 ## Quick start
+
+Requires Storybook 11+ (`^11.0.0`) and Node 24+.
 
 Install the addon:
 
@@ -59,7 +62,26 @@ Install the addon:
 npm install @github-ui/storybook-addon-performance-panel
 ```
 
-Register it in your [Storybook config](https://storybook.js.org/docs/configure):
+### Non-React projects (default)
+
+Register the addon in your [Storybook config](https://storybook.js.org/docs/configure):
+
+```ts
+// .storybook/main.ts
+import type { StorybookConfig } from '@storybook/html-vite'
+
+const config: StorybookConfig = {
+  stories: ['../src/**/*.stories.ts'],
+  framework: '@storybook/html-vite',
+  addons: ['@github-ui/storybook-addon-performance-panel'],
+}
+
+export default config
+```
+
+### React projects
+
+Use the `./react` subpath to include React Profiler metrics:
 
 ```ts
 // .storybook/main.ts
@@ -68,17 +90,15 @@ import type { StorybookConfig } from '@storybook/react-vite'
 const config: StorybookConfig = {
   stories: ['../src/**/*.stories.@(ts|tsx)'],
   framework: '@storybook/react-vite',
-  addons: ['@github-ui/storybook-addon-performance-panel'],
+  addons: ['@github-ui/storybook-addon-performance-panel/react'],
 }
 
 export default config
 ```
 
-Compose the decorator in preview:
-
 ```ts
 // .storybook/preview.ts
-import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel'
+import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel/react'
 import { definePreview } from '@storybook/react-vite'
 
 const preview = definePreview({
@@ -88,4 +108,4 @@ const preview = definePreview({
 export default preview
 ```
 
-For non-React frameworks, use `./universal` instead — see [Getting Started](docs/setup) for full setup options.
+See [Getting Started](docs/setup) for full setup options, headless CI, and MCP integration.

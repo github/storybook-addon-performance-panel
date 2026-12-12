@@ -1,22 +1,24 @@
 # Getting started
 
+Requires Storybook 11+ (`^11.0.0`), Node 24+, and **React 18+ or 19+** (`^18 || ^19`) when using `./react`.
+
 ## Installation
 
 ```bash
 npm install @github-ui/storybook-addon-performance-panel
 ```
 
-## React projects
+## Non-React frameworks (default)
 
-Register the addon in [`main.ts`](https://storybook.js.org/docs/configure) and compose the decorator in [`preview.ts`](https://storybook.js.org/docs/writing-stories/decorators).
+The default entry works with HTML, Vue, Svelte, Web Components, or any non-React framework with no React dependency. It collects all browser-level metrics and hides the React Performance section.
 
 ```ts
 // .storybook/main.ts
-import type { StorybookConfig } from '@storybook/react-vite'
+import type { StorybookConfig } from '@storybook/html-vite'
 
 const config: StorybookConfig = {
-  stories: ['../src/**/*.stories.@(ts|tsx)'],
-  framework: '@storybook/react-vite',
+  stories: ['../src/**/*.stories.ts'],
+  framework: '@storybook/html-vite',
   addons: ['@github-ui/storybook-addon-performance-panel'],
 }
 
@@ -26,7 +28,7 @@ export default config
 ```ts
 // .storybook/preview.ts
 import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel'
-import { definePreview } from '@storybook/react-vite'
+import { definePreview } from '@storybook/html-vite'
 
 const preview = definePreview({
   addons: [addonPerformancePanel()],
@@ -35,18 +37,20 @@ const preview = definePreview({
 export default preview
 ```
 
-## Other frameworks
+> Note: `@github-ui/storybook-addon-performance-panel/universal` remains in v2 as a deprecated alias to the default entry.
 
-Use the `./universal` subpath for HTML, Vue, Svelte, Web Components, or any non-React framework. It collects all browser-level metrics and hides the React Performance section.
+## React projects
+
+Use the `./react` subpath to include React Profiler metrics alongside browser metrics. Register the addon in [`main.ts`](https://storybook.js.org/docs/configure) and compose the decorator in [`preview.ts`](https://storybook.js.org/docs/writing-stories/decorators).
 
 ```ts
 // .storybook/main.ts
-import type { StorybookConfig } from '@storybook/html-vite'
+import type { StorybookConfig } from '@storybook/react-vite'
 
 const config: StorybookConfig = {
   stories: ['../src/**/*.stories.@(ts|tsx)'],
-  framework: '@storybook/html-vite',
-  addons: ['@github-ui/storybook-addon-performance-panel/universal'],
+  framework: '@storybook/react-vite',
+  addons: ['@github-ui/storybook-addon-performance-panel/react'],
 }
 
 export default config
@@ -54,8 +58,8 @@ export default config
 
 ```ts
 // .storybook/preview.ts
-import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel/universal'
-import { definePreview } from '@storybook/html-vite'
+import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel/react'
+import { definePreview } from '@storybook/react-vite'
 
 const preview = definePreview({
   addons: [addonPerformancePanel()],
@@ -66,7 +70,7 @@ export default preview
 
 ## Writing stories
 
-The performance decorator wraps every story automatically — no changes needed to your [stories](https://storybook.js.org/docs/writing-stories). Here's an example using the [CSF factory API](https://storybook.js.org/docs/api/csf):
+The performance decorator wraps every story automatically without changing your [stories](https://storybook.js.org/docs/writing-stories). Here is an example using the [CSF factory API](https://storybook.js.org/docs/api/csf):
 
 ```tsx
 // Button.stories.tsx
@@ -104,6 +108,85 @@ const config: StorybookConfig = {
 }
 ```
 
+## Headless CI, Vitest reporting, and MCP collection (Experimental)
+
+> **Experimental:** The `./test` helpers, report schema, `parameters.performancePanel` reporting options, browser bridge (`window.__STORYBOOK_PERFORMANCE__`), and `/__performance-panel/report` dev-server endpoint are experimental and may change in v2.x minor releases as Storybook's MCP and Open Services APIs mature.
+
+You can collect structured metrics and performance reports without opening the manager UI.
+
+**Requirements:**
+
+- **Real browser required:** headless collection (`./test` and `afterEach`) requires a real browser runner (for example `@storybook/addon-vitest` with `@vitest/browser-playwright` and Playwright browsers, or Playwright directly). Simulated DOM environments (`jsdom`, `happy-dom`) do not provide real `PerformanceObserver`, layout, paint, or `requestAnimationFrame` timing.
+- **Chromium for full CI budgets:** LoAF, CLS, Long Tasks, Element Timing, and memory metrics require Chromium (Firefox and WebKit report those metrics as `0`, `null`, or `false`). Pass `--enable-precise-memory-info` to headless Chromium if you assert short-window `memoryDeltaMB` budgets.
+- **Bring your own browser for `/__performance-panel/report`:** the addon has no Playwright runtime dependency and never launches a browser itself; a browser tab, Playwright MCP, or Chrome DevTools MCP must have the story open against `storybook dev`.
+
+### Test helpers (`@github-ui/storybook-addon-performance-panel/test`)
+
+```ts
+import {
+  disableHeadlessCollection,
+  enableHeadlessCollection,
+  evaluatePerformanceReport,
+  getStoryMetrics,
+  getStoryPerformanceReport,
+  summarizePerformanceReport,
+} from '@github-ui/storybook-addon-performance-panel/test'
+```
+
+Enable headless collection in test setup, read live metrics with `getStoryMetrics()`, build a v2 report with `getStoryPerformanceReport({ budgets })`, create compact LLM-friendly summaries with `summarizePerformanceReport()`, or evaluate threshold findings with `evaluatePerformanceReport()`.
+
+Programmatic `{ budgets }` options shallow-merge over story `parameters.performancePanel.budgets`. If a warning-only override is set above a metric's default error bound, the error tier is disabled for that metric.
+
+### Storybook 11 lifecycle hooks and Vitest
+
+The addon integrates with Storybook 11's `beforeEach` and `afterEach` hooks:
+
+- **`beforeEach` reset**: automatically resets stale metrics between distinct test reruns of the same story without resetting during ordinary component rerenders.
+- **`afterEach` reporting**: when headless collection is active or a story sets `parameters.performancePanel.report: true`, the addon waits for 2 animation frames (plus optional `settleMs`) and attaches a structured v2 `PerformanceReport` via `context.reporting.addReport({ type: 'performance', version: 2, result, status })`. `@storybook/addon-vitest` stores these reports in `task.meta.reports`.
+- **Measurement validity**: each report includes `measurement` metadata (`collecting`, `observedFrames`, `windowMs` with real elapsed duration, and `frameBudget`). When collectors were not running, zero frames were observed, or a metric with an explicit budget could not be measured (unsupported browser API, no interactions or story container observed, or no React profiler data), the report returns `status: 'insufficient-data'` instead of `'passed'`. Real warnings and errors still take precedence.
+- **Fail on error**: setting `failOnError: true` throws on error-threshold findings in headless and Vitest test runs (without crashing interactive `storybook dev`) so CI pipelines and `@storybook/addon-mcp` `test-run` surface performance regressions automatically.
+
+```ts
+export const HeavyList = meta.story({
+  parameters: {
+    performancePanel: {
+      report: true,
+      failOnError: true,
+      settleMs: 100,
+      budgets: {
+        inpMs: { warning: 100, error: 200 },
+        reactPostMountMaxDuration: 12,
+      },
+    },
+  },
+})
+```
+
+### Browser bridge for Playwright MCP and Chrome DevTools MCP
+
+The preview iframe exposes `window.__STORYBOOK_PERFORMANCE__` with `getReport(options?)`, `getSummaryReport(options?)`, `getMetrics()`, `enableHeadlessCollection()`, and `disableHeadlessCollection()`.
+
+### Dev-server HTTP JSON bridge for live MCP and agent tooling
+
+While the Storybook dev server is running, request `GET /__performance-panel/report` to fetch a live performance report over Storybook's server channel. This is an HTTP JSON bridge for MCP tools and agents (not an MCP Streamable HTTP server itself).
+
+Query parameters:
+
+- `collectMs` (`0..5000`, default `0`): collect metrics for a measurement window before evaluating the report.
+- `timeout` (`100..10000`, default `2000`): maximum wait time in addition to `collectMs`.
+- `reset` (`1` or `true`): reset accumulated metrics before collecting or evaluating.
+- `storyId`: target a specific open preview tab matching the story ID.
+- `detail` (`summary` or `full`, default `full`): pass `summary` to omit bulky attribution arrays and `commitLagHistory`.
+
+HTTP status codes:
+
+- `200`: full or compact summary report JSON.
+- `403`: rejected for `Sec-Fetch-Site: cross-site` or `same-site` browser requests (`same-origin`, `none`, and headerless CLI/MCP clients are allowed).
+- `404`: no monitored story is active in preview, or the requested `storyId` does not match (`story-mismatch`).
+- `409`: the active story changed (`story-changed`) or metrics were reset (`collection-reset`) mid-window.
+- `429`: concurrency limit reached (maximum 8 in-flight report requests).
+- `503`: server channel unavailable, no preview tab connected, or request timed out.
+
 ## Element timing
 
 Track specific elements by adding the `elementtiming` attribute:
@@ -117,5 +200,22 @@ Each tracked element appears in the **Element Timing** panel section with its re
 
 ## View mode behavior
 
-- **Story (Canvas) view** — full performance metrics are collected and displayed.
-- **Docs view** — a message explains that metrics are optimized for Canvas view. Docs mode renders stories in iframes, which affects timing accuracy.
+- **Story (Canvas) view**: full performance metrics are collected and displayed.
+- **Docs view**: a message explains that metrics are optimized for Canvas view. Docs mode renders stories in iframes, which affects timing accuracy.
+
+## Migrating from v1
+
+1. Upgrade to Storybook 11+ (`^11.0.0`) and Node 24+.
+2. React projects: switch `.storybook/main.ts` and `.storybook/preview.ts` imports from `@github-ui/storybook-addon-performance-panel` to `@github-ui/storybook-addon-performance-panel/react`. Non-React projects can switch from `@github-ui/storybook-addon-performance-panel/universal` to `@github-ui/storybook-addon-performance-panel` (`./universal` remains as a silent alias in v2).
+3. Replace hardcoded `'primer-performance-monitor/panel'` panel IDs with `'storybook-addon-performance-panel/panel'` (or import `PANEL_ID` / `ADDON_ID`).
+4. Remove imports from `@github-ui/storybook-addon-performance-panel/components` (`PerformanceProvider`, `ProfiledComponent`, `ReactProfilerWrapper`); use `@github-ui/storybook-addon-performance-panel/react` (`withReactProfiler`) instead.
+5. Update removed v1 metric names and drop removed placeholders:
+   - `droppedFrames` -> `inferredDroppedFrames`
+   - `paintTime` -> `pointerFrameInterval`
+   - `maxPaintTime` -> `maxPointerFrameInterval`
+   - `paintCount` -> `initialPaintMilestones`
+   - `paintJitter` -> `pointerFrameJitter`
+   - `domMutationsPerFrame` -> `domMutationsPerSecond`
+   - `scriptEvalTime` -> `scriptResourceLoadTime`
+   - `compositorLayers` -> `layerPromotionCandidates`
+   - Removed: `forcedReflowCount`, `eventListenerCount`, `observerCount`

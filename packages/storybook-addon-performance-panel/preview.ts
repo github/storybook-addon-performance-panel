@@ -1,27 +1,28 @@
 /**
  * @fileoverview Preview Entry Point for Performance Monitor Addon
  *
- * Assembles the decorator stack:
- * 1. Universal decorator — browser-level metrics (frame timing, CLS, etc.)
- * 2. React.Profiler decorator — React render profiling (mount count, update duration, etc.)
+ * Registers the universal browser-level performance monitor decorator
+ * (frame timing, input latency, layout shifts, long tasks, memory, etc.).
  *
- * This is the default (React) entry. Non-React frameworks should use
- * the `./universal` subpath which omits the React.Profiler layer.
+ * This default entry (`.`) is framework-agnostic and has no React dependency.
+ * React projects that also want React.Profiler render metrics should use the
+ * `./react` subpath, which layers `withReactProfiler` on top of
+ * `withPerformanceMonitor`.
  *
- * TODO(v2): Swap the default so `.` becomes universal-only:
- *   - '@.../performance-panel'           → universal only
- *   - '@.../performance-panel/react'     → universal + React.Profiler
- *   - '@.../performance-panel/universal' → universal only (already available)
- *
+ * @see {@link ./preview-react.ts} - React preview (universal + React.Profiler)
  * @module preview
  */
 import type {ProjectAnnotations, Renderer} from 'storybook/internal/types'
 
-import {withReactProfiler} from './decorators/react'
-import {withPerformanceMonitor} from './decorators/universal'
+import {installPreviewReportListener} from './core/preview-core'
+import {afterEachPerformanceReport, beforeEachPerformanceReport, withPerformanceMonitor} from './decorators/universal'
 
 const preview: ProjectAnnotations<Renderer> = {
-  decorators: [withPerformanceMonitor, withReactProfiler],
+  decorators: [withPerformanceMonitor],
+  beforeEach: [beforeEachPerformanceReport],
+  afterEach: [afterEachPerformanceReport],
 }
+
+installPreviewReportListener()
 
 export default preview

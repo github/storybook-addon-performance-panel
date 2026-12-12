@@ -32,23 +32,30 @@ Collected via `requestAnimationFrame` loop (heuristic).
     </tr>
     <tr>
       <td><strong>Frame Time</strong></td>
-      <td>Average ms per frame</td>
+      <td>Average observed RAF interval against calibrated budget</td>
       <td>≤16.67ms</td>
       <td>16.67–32ms</td>
       <td>&gt;32ms</td>
     </tr>
     <tr>
-      <td><strong>Dropped Frames</strong></td>
-      <td>Frames exceeding 2× budget (33.34ms)</td>
+      <td><strong>Inferred Drops</strong></td>
+      <td>Missed refresh opportunities inferred from calibrated frame budget</td>
       <td>0</td>
       <td>1–5</td>
       <td>&gt;5</td>
     </tr>
     <tr>
+      <td><strong>Refresh Estimate</strong></td>
+      <td>Display refresh rate estimated from stable RAF intervals</td>
+      <td>-</td>
+      <td>-</td>
+      <td>-</td>
+    </tr>
+    <tr>
       <td><strong>Frame Jitter</strong></td>
       <td>Sudden spikes vs baseline frame time</td>
       <td>Low</td>
-      <td>—</td>
+      <td>-</td>
       <td>High</td>
     </tr>
     <tr>
@@ -61,9 +68,7 @@ Collected via `requestAnimationFrame` loop (heuristic).
   </tbody>
 </table>
 
-
-
-**How it works:** A `requestAnimationFrame` callback measures the delta between frames. Each delta is compared against the 16.67ms target (60fps). Dropped frames are those where `delta > 33.34ms`. Frame stability tracks how consistently frames hit the target timing.
+**How it works:** A `requestAnimationFrame` callback measures the delta between consecutive frames and calibrates a refresh-rate-aware budget (60Hz, 120Hz, 144Hz, etc.). Inferred drops exclude inactive iframe gaps. Frame stability tracks how consistently frames hit the calibrated target timing.
 
 ---
 
@@ -91,36 +96,48 @@ Collected via [Event Timing API](https://w3c.github.io/event-timing/) (optimal, 
     </tr>
     <tr>
       <td><strong>Input Latency</strong></td>
-      <td>Time from pointer event to processing start</td>
+      <td>Time from pointer event to next animation frame</td>
       <td>≤16ms</td>
       <td>16–50ms</td>
       <td>&gt;50ms</td>
     </tr>
     <tr>
-      <td><strong>Processing Time</strong></td>
-      <td>Duration of event handler execution</td>
-      <td>—</td>
-      <td>—</td>
-      <td>—</td>
+      <td><strong>Pointer Frame Interval</strong></td>
+      <td>Double-RAF interval scheduled after pointer moves (heuristic)</td>
+      <td>-</td>
+      <td>-</td>
+      <td>-</td>
     </tr>
     <tr>
-      <td><strong>Presentation Delay</strong></td>
-      <td>Time from handler completion to next paint</td>
-      <td>—</td>
-      <td>—</td>
-      <td>—</td>
+      <td><strong>Avg Input Delay</strong></td>
+      <td>Average time before event handlers start (<code>avgInputDelay</code>)</td>
+      <td>-</td>
+      <td>-</td>
+      <td>-</td>
+    </tr>
+    <tr>
+      <td><strong>Avg Processing Time</strong></td>
+      <td>Average event handler execution duration (<code>avgProcessingTime</code>)</td>
+      <td>-</td>
+      <td>-</td>
+      <td>-</td>
+    </tr>
+    <tr>
+      <td><strong>Avg Presentation Delay</strong></td>
+      <td>Average time from handler completion to next paint (<code>avgPresentationDelay</code>)</td>
+      <td>-</td>
+      <td>-</td>
+      <td>-</td>
     </tr>
     <tr>
       <td><strong>FID</strong></td>
-      <td>First Input Delay — latency of the very first interaction</td>
+      <td>First Input Delay: latency of the very first interaction</td>
       <td>≤100ms</td>
       <td>100–300ms</td>
       <td>&gt;300ms</td>
     </tr>
   </tbody>
 </table>
-
-
 
 **Interaction breakdown:** Each interaction timing is shown as `[wait Xms] → [js Xms] → [paint Xms]`:
 - **Wait** = input delay (main thread was busy before handlers ran)
@@ -172,8 +189,6 @@ Collected via [Long Tasks API](https://w3c.github.io/longtasks/) (optimal, Chrom
   </tbody>
 </table>
 
-
-
 **How TBT works:** For each long task, only the time exceeding 50ms counts. A 70ms task contributes 20ms to TBT. This matches the [Lighthouse TBT methodology](https://web.dev/articles/tbt).
 
 ---
@@ -207,15 +222,17 @@ Collected via [Long Animation Frames API](https://w3c.github.io/long-animation-f
       <td>95th percentile LoAF duration</td>
     </tr>
     <tr>
+      <td><strong>Forced Layout LoAFs</strong></td>
+      <td>LoAFs with native <code>forcedStyleAndLayoutDuration</code> attribution</td>
+    </tr>
+    <tr>
       <td><strong>Script Attribution</strong></td>
       <td>Source URL, function name, invoker type for each slow frame</td>
     </tr>
   </tbody>
 </table>
 
-
-
-**Why LoAF matters:** Unlike Long Tasks, LoAF provides **script attribution** — which functions in which files caused the slow frame. Invoker types include `event-listener`, `user-callback`, `resolve-promise`, and `classic-script`. This is the primary tool for debugging INP issues.
+**Why LoAF matters:** Unlike Long Tasks, LoAF provides **script attribution** (which functions in which files caused the slow frame) and native forced style/layout duration without patching DOM prototypes. Invoker types include `event-listener`, `user-callback`, `resolve-promise`, and `classic-script`.
 
 ---
 
@@ -245,21 +262,19 @@ Collected via [Layout Instability API](https://w3c.github.io/layout-instability/
       <td><strong>Layout Shift Count</strong></td>
       <td>Total number of layout shifts observed</td>
       <td>0</td>
-      <td>—</td>
+      <td>-</td>
       <td>&gt;0</td>
     </tr>
   </tbody>
 </table>
 
-
-
 **Session windowing:** CLS uses session windows per the Core Web Vitals spec: groups of shifts with &lt;1s gaps and &lt;5s total duration. The final CLS is the maximum session window value.
 
 ---
 
-## Style Mutations & Forced Reflows
+## Style Mutations &amp; Forced Style/Layout
 
-**Style Mutations** — collected via `MutationObserver` (heuristic).
+**Style Mutations:** collected via `MutationObserver` scoped to the active story root (heuristic).
 
 <table>
   <thead>
@@ -275,43 +290,24 @@ Collected via [Layout Instability API](https://w3c.github.io/layout-instability/
     </tr>
     <tr>
       <td><strong>DOM Churn</strong></td>
-      <td>Rate of DOM mutations per measurement period</td>
-    </tr>
-  </tbody>
-</table>
-
-
-
-**Forced Reflows** — collected via property getter instrumentation (heuristic).
-
-<table>
-  <thead>
-    <tr>
-      <th>Metric</th>
-      <th>Description</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td><strong>Forced Reflows</strong></td>
-      <td>Layout property reads after style writes</td>
+      <td>Average DOM mutations per second (<code>domMutationsPerSecond</code>)</td>
     </tr>
     <tr>
       <td><strong>Thrashing</strong></td>
-      <td>Score tracking read-after-write patterns + long frames</td>
+      <td>Score correlating style writes with long frames</td>
     </tr>
   </tbody>
 </table>
 
+**Forced Style &amp; Layout:** collected natively from `PerformanceScriptTiming.forcedStyleAndLayoutDuration` via the Long Animation Frames API (Chrome/Edge 123+). The addon does not patch DOM or CSS prototypes.
 
-
-**What triggers a forced reflow:** Reading any layout property (`offsetHeight`, `getBoundingClientRect()`, `getComputedStyle()`, etc.) after writing styles forces the browser to synchronously recalculate layout. This is one of the most common causes of jank.
+**What triggers forced layout:** Reading a layout property (`offsetHeight`, `getBoundingClientRect()`, `getComputedStyle()`, etc.) after writing styles forces the browser to synchronously recalculate layout.
 
 ---
 
 ## React Profiler
 
-Collected via [React Profiler API](https://react.dev/reference/react/Profiler) (optimal, all browsers).
+Collected via [React Profiler API](https://react.dev/reference/react/Profiler) (optimal, all browsers). Included when using the `./react` entry.
 
 <table>
   <thead>
@@ -343,12 +339,10 @@ Collected via [React Profiler API](https://react.dev/reference/react/Profiler) (
     </tr>
     <tr>
       <td><strong>Render Cascades</strong></td>
-      <td><code>nested-update</code> phase — setState during commit</td>
+      <td><code>nested-update</code> phase: setState during commit</td>
     </tr>
   </tbody>
 </table>
-
-
 
 **Render cascades** indicate `setState` called during the commit phase, typically in `useLayoutEffect`. These trigger synchronous re-renders and are expensive. Even 1 render cascade per interaction is worth investigating.
 
@@ -356,9 +350,9 @@ Collected via [React Profiler API](https://react.dev/reference/react/Profiler) (
 
 ---
 
-## Memory & Resources
+## Memory &amp; Resources
 
-**Memory** — collected via `performance.memory` (optimal, Chrome only).
+**Memory:** collected via `performance.memory` (optimal, Chrome only).
 
 <table>
   <thead>
@@ -383,11 +377,9 @@ Collected via [React Profiler API](https://react.dev/reference/react/Profiler) (
   </tbody>
 </table>
 
-
-
 **GC Pressure:** Sustained values &gt;1 MB/s indicate memory-intensive operations. High GC pressure causes periodic frame drops when the garbage collector runs.
 
-**Paint & Resources** — collected via Paint Timing API and Resource Timing API (optimal, all browsers).
+**Paint &amp; Resources:** collected via Paint Timing API, Resource Timing API, and CSS heuristic scans (all browsers).
 
 <table>
   <thead>
@@ -398,21 +390,19 @@ Collected via [React Profiler API](https://react.dev/reference/react/Profiler) (
   </thead>
   <tbody>
     <tr>
-      <td><strong>Paint Count</strong></td>
-      <td>Number of paint operations observed</td>
+      <td><strong>Initial Paint Milestones</strong></td>
+      <td>Document-level <code>first-paint</code> and <code>first-contentful-paint</code> entries from the Performance Timeline</td>
     </tr>
     <tr>
-      <td><strong>Compositor Layers</strong></td>
-      <td>Elements promoted to GPU layers</td>
+      <td><strong>Script Resource Load Time</strong></td>
+      <td>Cumulative loading duration derived from script Resource Timing entries</td>
     </tr>
     <tr>
-      <td><strong>Script Eval Time</strong></td>
-      <td>Time spent evaluating scripts</td>
+      <td><strong>Layer-Promotion Candidates</strong></td>
+      <td>Elements matching CSS layer-promotion heuristics (not browser compositor layer count)</td>
     </tr>
   </tbody>
 </table>
-
-
 
 ---
 
@@ -443,8 +433,6 @@ Collected via [Element Timing API](https://w3c.github.io/element-timing/) (optim
   </tbody>
 </table>
 
-
-
 **Usage:** Add the `elementtiming` attribute to any element you want to track:
 
 ```tsx
@@ -453,7 +441,7 @@ Collected via [Element Timing API](https://w3c.github.io/element-timing/) (optim
 ```
 
 > [!NOTE]
-> Only timing‑eligible elements emit entries. Per the [Element Timing spec](https://w3c.github.io/paint-timing/#timing-eligible) that means things like images, SVG images, postered videos, contentful background-images, and text nodes. Custom elements aren't directly supported, and items hidden inside shadow DOM will be ignored. Ensure the attribute is applied to a supported node to see it show up in the panel.
+> Only timing-eligible elements emit entries. Per the [Element Timing spec](https://w3c.github.io/paint-timing/#timing-eligible) that means images, SVG images, postered videos, contentful background-images, and text nodes. Custom elements are not directly supported, and items hidden inside shadow DOM are ignored. Ensure the attribute is applied to a supported node to see it show up in the panel.
 
 ---
 
@@ -476,25 +464,19 @@ Collected via [Element Timing API](https://w3c.github.io/element-timing/) (optim
       <td>✅</td>
     </tr>
     <tr>
-      <td>React Profiler</td>
+      <td>React Profiler (<code>./react</code>)</td>
       <td>✅</td>
       <td>✅</td>
       <td>✅</td>
     </tr>
     <tr>
-      <td>Paint Timing</td>
+      <td>Paint &amp; Resource Timing</td>
       <td>✅</td>
       <td>✅</td>
       <td>✅</td>
     </tr>
     <tr>
       <td>Style Mutations</td>
-      <td>✅</td>
-      <td>✅</td>
-      <td>✅</td>
-    </tr>
-    <tr>
-      <td>Forced Reflows</td>
       <td>✅</td>
       <td>✅</td>
       <td>✅</td>
@@ -524,7 +506,7 @@ Collected via [Element Timing API](https://w3c.github.io/element-timing/) (optim
       <td>❌</td>
     </tr>
     <tr>
-      <td>Long Animation Frames</td>
+      <td>Long Animation Frames (incl. Forced Layout)</td>
       <td>✅ 123+</td>
       <td>❌</td>
       <td>❌</td>
@@ -537,7 +519,5 @@ Collected via [Element Timing API](https://w3c.github.io/element-timing/) (optim
     </tr>
   </tbody>
 </table>
-
-
 
 **Chrome/Edge is recommended** for the most complete metrics during development and debugging.

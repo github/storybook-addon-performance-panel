@@ -7,6 +7,8 @@ import {SPARKLINE_HISTORY_SIZE} from './constants'
 import type {MetricCollector} from './types'
 import {addToWindow, getMemoryMB} from './utils'
 
+const GC_SAMPLE_MIN_INTERVAL_MS = 200
+
 export interface MemoryMetrics {
   baselineMemoryMB: number | null
   peakMemoryMB: number | null
@@ -32,11 +34,17 @@ export class MemoryCollector implements MetricCollector<MemoryMetrics> {
   #gcPressure = 0
   #lastGcCheckTime = 0
   #lastGcMemory: number | null = null
+  #hasStarted = false
 
   start(): void {
     const memory = getMemoryMB()
-    this.#baselineMemoryMB = memory
-    this.#peakMemoryMB = memory
+    const isFirstStart = !this.#hasStarted
+    this.#hasStarted = true
+    // Resuming keeps the baseline and peak so growth before a pause still counts; only reset() re-baselines.
+    if (isFirstStart) {
+      this.#baselineMemoryMB = memory
+      this.#peakMemoryMB = memory
+    }
     this.#lastMemoryMB = memory
     this.#lastGcCheckTime = performance.now()
     this.#lastGcMemory = memory
@@ -57,10 +65,10 @@ export class MemoryCollector implements MetricCollector<MemoryMetrics> {
     this.#lastGcMemory = memory
   }
 
-  /** Call periodically to update memory metrics */
-  update(): void {
+  /** Sample current memory without recording a sparkline history point. */
+  sample(): number | null {
     const memory = getMemoryMB()
-    if (memory === null) return
+    if (memory === null) return null
 
     this.#lastMemoryMB = memory
     if (this.#baselineMemoryMB === null) this.#baselineMemoryMB = memory
@@ -68,10 +76,17 @@ export class MemoryCollector implements MetricCollector<MemoryMetrics> {
       this.#peakMemoryMB = memory
     }
 
-    addToWindow(this.#memoryHistory, memory, SPARKLINE_HISTORY_SIZE)
-
     // Update GC pressure using already-read value
     this.#updateGcPressure(memory)
+    return memory
+  }
+
+  /** Call periodically to update memory metrics and sparkline history. */
+  update(): void {
+    const memory = this.sample()
+    if (memory === null) return
+
+    addToWindow(this.#memoryHistory, memory, SPARKLINE_HISTORY_SIZE)
   }
 
   getMetrics(): MemoryMetrics {
@@ -87,14 +102,15 @@ export class MemoryCollector implements MetricCollector<MemoryMetrics> {
   #updateGcPressure(currentMemory: number): void {
     const now = performance.now()
     if (this.#lastGcMemory !== null) {
-      const timeDelta = (now - this.#lastGcCheckTime) / 1000 // seconds
-      if (timeDelta > 0) {
-        const memoryDelta = currentMemory - this.#lastGcMemory
-        if (memoryDelta > 0) {
-          this.#gcPressure = memoryDelta / timeDelta // MB/s
-        } else {
-          this.#gcPressure *= 0.9 // Decay
-        }
+      const elapsedMs = now - this.#lastGcCheckTime
+      if (elapsedMs < GC_SAMPLE_MIN_INTERVAL_MS) return
+
+      const timeDelta = elapsedMs / 1000 // seconds
+      const memoryDelta = currentMemory - this.#lastGcMemory
+      if (memoryDelta > 0) {
+        this.#gcPressure = memoryDelta / timeDelta // MB/s
+      } else {
+        this.#gcPressure *= 0.9 // Decay
       }
     }
     this.#lastGcCheckTime = now

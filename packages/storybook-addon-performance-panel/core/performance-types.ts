@@ -87,7 +87,7 @@ export interface ReactMetrics {
  * Unique identifier for the Performance Monitor addon.
  * Used for addon registration and channel event namespacing.
  */
-export const ADDON_ID = 'primer-performance-monitor'
+export const ADDON_ID = 'storybook-addon-performance-panel'
 
 /**
  * Panel identifier for the Performance Monitor UI.
@@ -122,12 +122,14 @@ export const PERF_EVENTS = {
   REQUEST_PANEL_VISIBILITY: `${ADDON_ID}/request-panel-visibility`,
   /** Panel → Decorator: Highlight/inspect an element by selector */
   INSPECT_ELEMENT: `${ADDON_ID}/inspect-element`,
-  /** Panel → Decorator: Select a specific profiler for display */
-  SELECT_PROFILER: `${ADDON_ID}/select-profiler`,
   /** Decorator → Panel: Profiler metrics updated (per-profiler) */
   PROFILER_UPDATE: `${ADDON_ID}/profiler-update`,
-  /** Decorator → Panel: List of all profilers changed */
-  PROFILERS_CHANGED: `${ADDON_ID}/profilers-changed`,
+  /** Server/Client → Preview: Request evaluated performance report */
+  REQUEST_REPORT: `${ADDON_ID}/request-report`,
+  /** Preview → Server/Client: Evaluated performance report payload */
+  REPORT_RESPONSE: `${ADDON_ID}/report-response`,
+  /** Server/Client → Preview: Cancel an in-flight performance report request */
+  CANCEL_REPORT: `${ADDON_ID}/cancel-report`,
 } as const
 
 // ============================================================================
@@ -171,6 +173,10 @@ export const THRESHOLDS = {
   INPUT_LATENCY_GOOD: 16,
   /** Input latency above this needs attention (ms) */
   INPUT_LATENCY_WARNING: 50,
+  /** First Input Delay below this is good - Core Web Vital (ms) */
+  FID_GOOD: 100,
+  /** First Input Delay above this is poor - Core Web Vital (ms) */
+  FID_WARNING: 300,
   /** INP below this is good - Core Web Vital (ms) */
   INP_GOOD: 200,
   /** INP above this is poor - Core Web Vital (ms) */
@@ -215,18 +221,10 @@ export const THRESHOLDS = {
   FORCED_LAYOUT_LOAF_WARNING: 5,
   /** Forced-layout LoAFs above this are serious */
   FORCED_LAYOUT_LOAF_DANGER: 20,
-  /** @deprecated Use FORCED_LAYOUT_LOAF_WARNING. */
-  FORCED_REFLOW_WARNING: 5,
-  /** @deprecated Use FORCED_LAYOUT_LOAF_DANGER. */
-  FORCED_REFLOW_DANGER: 20,
   /** DOM mutations/second above this may cause jank */
   DOM_MUTATIONS_PER_SECOND_WARNING: 250,
   /** DOM mutations/second above this likely causes jank */
   DOM_MUTATIONS_PER_SECOND_DANGER: 1000,
-  /** @deprecated Use DOM_MUTATIONS_PER_SECOND_WARNING. */
-  DOM_MUTATIONS_WARNING: 50,
-  /** @deprecated Use DOM_MUTATIONS_PER_SECOND_DANGER. */
-  DOM_MUTATIONS_DANGER: 200,
 
   // ─────────────────────────────────────────────────────────────────────────
   // React
@@ -235,6 +233,10 @@ export const THRESHOLDS = {
   REACT_RENDER_GOOD: 8,
   /** React render time above this is slow (ms) */
   REACT_RENDER_WARNING: 16,
+  /** React render count above this needs attention */
+  REACT_RENDER_COUNT_WARNING: 20,
+  /** React render count above this is excessive */
+  REACT_RENDER_COUNT_DANGER: 50,
   /** Render cascades above this is problematic */
   CASCADE_WARNING: 3,
   /** Slow updates above this needs attention */
@@ -261,14 +263,14 @@ export const THRESHOLDS = {
   // ─────────────────────────────────────────────────────────────────────────
   // Observers (informational)
   // ─────────────────────────────────────────────────────────────────────────
-  /** Event listeners above this is high */
-  EVENT_LISTENERS_WARNING: 50,
-  /** Event listeners above this is very high */
-  EVENT_LISTENERS_DANGER: 100,
-  /** Observers above this is high */
-  OBSERVERS_WARNING: 10,
-  /** Observers above this is very high */
-  OBSERVERS_DANGER: 25,
+  /** DOM element count above this needs attention */
+  DOM_ELEMENTS_WARNING: 1500,
+  /** DOM element count above this is excessive */
+  DOM_ELEMENTS_DANGER: 3000,
+  /** Cumulative script resource load time above this needs attention (ms) */
+  SCRIPT_LOAD_TIME_WARNING: 500,
+  /** Cumulative script resource load time above this is slow (ms) */
+  SCRIPT_LOAD_TIME_DANGER: 1500,
   /** CSS var changes above this is excessive */
   CSS_VAR_CHANGES_WARNING: 50,
   /** Layer-promotion candidate count above this needs attention */
@@ -403,6 +405,8 @@ export interface PerformanceMetrics {
   frameTime: number
   /** Peak frame time with decay (ms). Spikes indicate jank */
   maxFrameTime: number
+  /** Largest frame time since the last reset (ms). Does not decay; the report's `maxFrameTime` budget evaluates this */
+  peakFrameTime: number
   /** Refresh rate estimated from stable requestAnimationFrame intervals (Hz) */
   estimatedRefreshRate: number | null
   /** Frame budget derived from the estimated refresh rate (ms) */
@@ -413,8 +417,6 @@ export interface PerformanceMetrics {
   inferredDroppedFrames: number
   /** RAF intervals excluded after document visibility explicitly signaled inactivity */
   excludedFrameIntervals: number
-  /** @deprecated Use inferredDroppedFrames. This value is inferred rather than directly observed. */
-  droppedFrames: number
   /** Frame jitter count - sudden spikes in frame time vs baseline */
   frameJitter: number
   /** Frame stability (0-100%). 100% = perfectly consistent, lower = choppy */
@@ -435,6 +437,12 @@ export interface PerformanceMetrics {
   interactionCount: number
   /** Interaction to Next Paint (ms), using the p98 worst-interaction approximation */
   inpMs: number
+  /** Average input delay from Event Timing API (time before processing starts, ms) */
+  avgInputDelay: number
+  /** Average event handler processing time from Event Timing API (ms) */
+  avgProcessingTime: number
+  /** Average presentation delay from Event Timing API (processing end to next paint, ms) */
+  avgPresentationDelay: number
   /** First Input Delay (ms) - latency of the very first interaction */
   firstInputDelay: number | null
   /** Event type of first input (click, keydown, etc.) */
@@ -457,14 +465,6 @@ export interface PerformanceMetrics {
   pointerFrameJitter: number
   /** Number of initial paint milestones available from the current document's Performance Timeline */
   initialPaintMilestones: number
-  /** @deprecated Use pointerFrameInterval. */
-  paintTime: number
-  /** @deprecated Use maxPointerFrameInterval. */
-  maxPaintTime: number
-  /** @deprecated Use initialPaintMilestones. */
-  paintCount: number
-  /** @deprecated Use pointerFrameJitter. */
-  paintJitter: number
 
   // ─────────────────────────────────────────────────────────────────────────
   // Memory (Chrome only)
@@ -491,6 +491,8 @@ export interface PerformanceMetrics {
   // ─────────────────────────────────────────────────────────────────────────
   // Main Thread Health
   // ─────────────────────────────────────────────────────────────────────────
+  /** Whether the Long Tasks API is supported (Chromium only) */
+  longTaskSupported: boolean
   /** Tasks exceeding 50ms (Long Tasks API count) */
   longTasks: number
   /** Duration of longest observed task (ms) */
@@ -531,6 +533,8 @@ export interface PerformanceMetrics {
   styleWrites: number
   /** Layout thrashing score (style writes near long frames) */
   thrashingScore: number
+  /** Whether the Layout Instability API is supported (Chromium only) */
+  layoutShiftSupported: boolean
   /** Cumulative Layout Shift score (max session window). Good: <0.1, Poor: >0.25 */
   layoutShiftScore: number
   /** Number of layout shift events */
@@ -539,12 +543,8 @@ export interface PerformanceMetrics {
   currentSessionCLS: number
   /** Recent layout shifts with bounded source selectors and geometry */
   layoutShiftAttribution: LayoutShiftAttribution[]
-  /** @deprecated Unsupported after removal of global DOM instrumentation; always 0. */
-  forcedReflowCount: number
   /** Average DOM mutations normalized to a one-second rate */
   domMutationsPerSecond: number
-  /** @deprecated Use domMutationsPerSecond. This is the average count per 200ms sample. */
-  domMutationsPerFrame: number
   /** CSS custom property changes */
   cssVarChanges: number
 
@@ -579,20 +579,12 @@ export interface PerformanceMetrics {
   scriptResourceCount: number
   /** Bounded attribution for the slowest observed script resources */
   scriptResources: ScriptResourceAttribution[]
-  /** @deprecated Use scriptResourceLoadTime. */
-  scriptEvalTime: number
 
   // ─────────────────────────────────────────────────────────────────────────
-  // Observer Counts (informational)
+  // Layer Promotion (informational)
   // ─────────────────────────────────────────────────────────────────────────
-  /** @deprecated Unsupported and always 0. */
-  eventListenerCount: number
-  /** @deprecated Unsupported and always 0. */
-  observerCount: number
   /** Elements matching CSS layer-promotion heuristics. Null until the initial scan completes. */
   layerPromotionCandidates: number | null
-  /** @deprecated Use layerPromotionCandidates. This is not a browser compositor layer count. */
-  compositorLayers: number | null
 
   // ─────────────────────────────────────────────────────────────────────────
   // Element Timing (elements with elementtiming attribute)
@@ -608,10 +600,10 @@ export interface PerformanceMetrics {
 }
 
 /** How a metric is obtained from its underlying browser or framework signal. */
-export type MetricProvenance = 'native' | 'derived' | 'heuristic' | 'unsupported'
+export type MetricProvenance = 'native' | 'derived' | 'heuristic'
 
 /** Confidence in how faithfully a metric represents the behavior named by its public contract. */
-export type MetricQuality = 'high' | 'medium' | 'low' | 'unavailable'
+export type MetricQuality = 'high' | 'medium' | 'low'
 
 /** Units used by public metric contracts. */
 export type MetricUnit =
@@ -643,12 +635,12 @@ export const PERFORMANCE_METRIC_METADATA = {
   fps: {provenance: 'derived', quality: 'medium', unit: 'frames-per-second'},
   frameTime: {provenance: 'derived', quality: 'medium', unit: 'milliseconds'},
   maxFrameTime: {provenance: 'derived', quality: 'medium', unit: 'milliseconds'},
+  peakFrameTime: {provenance: 'derived', quality: 'medium', unit: 'milliseconds'},
   estimatedRefreshRate: {provenance: 'heuristic', quality: 'medium', unit: 'hertz'},
   frameBudget: {provenance: 'derived', quality: 'medium', unit: 'milliseconds'},
   observedFrameIntervals: {provenance: 'native', quality: 'high', unit: 'count'},
   inferredDroppedFrames: {provenance: 'heuristic', quality: 'medium', unit: 'count'},
   excludedFrameIntervals: {provenance: 'heuristic', quality: 'medium', unit: 'count'},
-  droppedFrames: {provenance: 'heuristic', quality: 'medium', unit: 'count'},
   frameJitter: {provenance: 'heuristic', quality: 'low', unit: 'count'},
   frameStability: {provenance: 'heuristic', quality: 'low', unit: 'percent'},
   inputLatency: {provenance: 'heuristic', quality: 'low', unit: 'milliseconds'},
@@ -657,6 +649,9 @@ export const PERFORMANCE_METRIC_METADATA = {
   eventTimingSupported: {provenance: 'native', quality: 'high', unit: 'boolean'},
   interactionCount: {provenance: 'derived', quality: 'medium', unit: 'count'},
   inpMs: {provenance: 'derived', quality: 'high', unit: 'milliseconds'},
+  avgInputDelay: {provenance: 'derived', quality: 'high', unit: 'milliseconds'},
+  avgProcessingTime: {provenance: 'derived', quality: 'high', unit: 'milliseconds'},
+  avgPresentationDelay: {provenance: 'derived', quality: 'high', unit: 'milliseconds'},
   firstInputDelay: {provenance: 'derived', quality: 'high', unit: 'milliseconds'},
   firstInputType: {provenance: 'native', quality: 'high', unit: 'text'},
   lastInteraction: {provenance: 'native', quality: 'high', unit: 'structured'},
@@ -666,10 +661,6 @@ export const PERFORMANCE_METRIC_METADATA = {
   maxPointerFrameInterval: {provenance: 'heuristic', quality: 'low', unit: 'milliseconds'},
   pointerFrameJitter: {provenance: 'heuristic', quality: 'low', unit: 'count'},
   initialPaintMilestones: {provenance: 'native', quality: 'high', unit: 'count'},
-  paintTime: {provenance: 'heuristic', quality: 'low', unit: 'milliseconds'},
-  maxPaintTime: {provenance: 'heuristic', quality: 'low', unit: 'milliseconds'},
-  paintCount: {provenance: 'native', quality: 'high', unit: 'count'},
-  paintJitter: {provenance: 'heuristic', quality: 'low', unit: 'count'},
   memoryUsedMB: {provenance: 'native', quality: 'medium', unit: 'megabytes'},
   memoryDeltaMB: {provenance: 'derived', quality: 'medium', unit: 'megabytes'},
   peakMemoryMB: {provenance: 'derived', quality: 'medium', unit: 'megabytes'},
@@ -677,6 +668,7 @@ export const PERFORMANCE_METRIC_METADATA = {
   fpsHistory: {provenance: 'derived', quality: 'medium', unit: 'frames-per-second'},
   frameTimeHistory: {provenance: 'derived', quality: 'medium', unit: 'milliseconds'},
   memoryHistory: {provenance: 'derived', quality: 'medium', unit: 'megabytes'},
+  longTaskSupported: {provenance: 'native', quality: 'high', unit: 'boolean'},
   longTasks: {provenance: 'native', quality: 'high', unit: 'count'},
   longestTask: {provenance: 'derived', quality: 'high', unit: 'milliseconds'},
   totalBlockingTime: {provenance: 'derived', quality: 'medium', unit: 'milliseconds'},
@@ -693,13 +685,12 @@ export const PERFORMANCE_METRIC_METADATA = {
   worstLoaf: {provenance: 'derived', quality: 'high', unit: 'structured'},
   styleWrites: {provenance: 'derived', quality: 'high', unit: 'count'},
   thrashingScore: {provenance: 'heuristic', quality: 'low', unit: 'count'},
+  layoutShiftSupported: {provenance: 'native', quality: 'high', unit: 'boolean'},
   layoutShiftScore: {provenance: 'derived', quality: 'high', unit: 'score'},
   layoutShiftCount: {provenance: 'native', quality: 'high', unit: 'count'},
   currentSessionCLS: {provenance: 'derived', quality: 'high', unit: 'score'},
   layoutShiftAttribution: {provenance: 'native', quality: 'high', unit: 'structured'},
-  forcedReflowCount: {provenance: 'unsupported', quality: 'unavailable', unit: 'count'},
   domMutationsPerSecond: {provenance: 'derived', quality: 'medium', unit: 'per-second'},
-  domMutationsPerFrame: {provenance: 'derived', quality: 'medium', unit: 'count'},
   cssVarChanges: {provenance: 'derived', quality: 'medium', unit: 'count'},
   reactRenderCount: {provenance: 'native', quality: 'high', unit: 'count'},
   reactMountCount: {provenance: 'derived', quality: 'high', unit: 'count'},
@@ -713,11 +704,7 @@ export const PERFORMANCE_METRIC_METADATA = {
   scriptResourceLoadTime: {provenance: 'derived', quality: 'high', unit: 'milliseconds'},
   scriptResourceCount: {provenance: 'native', quality: 'high', unit: 'count'},
   scriptResources: {provenance: 'native', quality: 'high', unit: 'structured'},
-  scriptEvalTime: {provenance: 'derived', quality: 'high', unit: 'milliseconds'},
-  eventListenerCount: {provenance: 'unsupported', quality: 'unavailable', unit: 'count'},
-  observerCount: {provenance: 'unsupported', quality: 'unavailable', unit: 'count'},
   layerPromotionCandidates: {provenance: 'heuristic', quality: 'low', unit: 'count'},
-  compositorLayers: {provenance: 'heuristic', quality: 'low', unit: 'count'},
   elementTimingSupported: {provenance: 'native', quality: 'high', unit: 'boolean'},
   elementTimingCount: {provenance: 'derived', quality: 'high', unit: 'count'},
   largestElementRenderTime: {provenance: 'derived', quality: 'high', unit: 'milliseconds'},
@@ -732,13 +719,12 @@ export const DEFAULT_METRICS: PerformanceMetrics = {
   fps: 0,
   frameTime: 0,
   maxFrameTime: 0,
+  peakFrameTime: 0,
   estimatedRefreshRate: null,
   frameBudget: null,
   observedFrameIntervals: 0,
   inferredDroppedFrames: 0,
   excludedFrameIntervals: 0,
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-  droppedFrames: 0,
   frameJitter: 0,
   frameStability: 100,
   inputLatency: 0,
@@ -747,6 +733,9 @@ export const DEFAULT_METRICS: PerformanceMetrics = {
   eventTimingSupported: true, // Assume supported until told otherwise
   interactionCount: 0,
   inpMs: 0,
+  avgInputDelay: 0,
+  avgProcessingTime: 0,
+  avgPresentationDelay: 0,
   firstInputDelay: null,
   firstInputType: null,
   lastInteraction: null,
@@ -756,14 +745,6 @@ export const DEFAULT_METRICS: PerformanceMetrics = {
   maxPointerFrameInterval: 0,
   pointerFrameJitter: 0,
   initialPaintMilestones: 0,
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-  paintTime: 0,
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-  maxPaintTime: 0,
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-  paintCount: 0,
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-  paintJitter: 0,
   memoryUsedMB: null,
   memoryDeltaMB: null,
   peakMemoryMB: null,
@@ -771,6 +752,7 @@ export const DEFAULT_METRICS: PerformanceMetrics = {
   fpsHistory: [],
   frameTimeHistory: [],
   memoryHistory: [],
+  longTaskSupported: true, // Assume supported until told otherwise
   longTasks: 0,
   longestTask: 0,
   totalBlockingTime: 0,
@@ -789,15 +771,12 @@ export const DEFAULT_METRICS: PerformanceMetrics = {
   // Layout & Style
   styleWrites: 0,
   thrashingScore: 0,
+  layoutShiftSupported: true, // Assume supported until told otherwise
   layoutShiftScore: 0,
   layoutShiftCount: 0,
   currentSessionCLS: 0,
   layoutShiftAttribution: [],
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-  forcedReflowCount: 0,
   domMutationsPerSecond: 0,
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-  domMutationsPerFrame: 0,
   cssVarChanges: 0,
   reactRenderCount: 0,
   reactMountCount: 0,
@@ -811,15 +790,7 @@ export const DEFAULT_METRICS: PerformanceMetrics = {
   scriptResourceLoadTime: 0,
   scriptResourceCount: 0,
   scriptResources: [],
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-  scriptEvalTime: 0,
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-  eventListenerCount: 0,
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-  observerCount: 0,
   layerPromotionCandidates: null,
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Retained for backward compatibility.
-  compositorLayers: null,
   // Element Timing
   elementTimingSupported: true, // Assume supported until told otherwise
   elementTimingCount: 0,
@@ -832,8 +803,55 @@ export const DEFAULT_METRICS: PerformanceMetrics = {
 // ============================================================================
 
 // ============================================================================
-// Story Parameters
+// Story Parameters & Budgets
 // ============================================================================
+
+/**
+ * Per-metric warning and error budget thresholds.
+ *
+ * @experimental
+ */
+export interface PerformanceBudgetOverride {
+  warning?: number
+  error?: number
+}
+
+/**
+ * Metric keys that support budget overrides in `PerformanceReport` evaluation.
+ *
+ * @experimental
+ */
+export type PerformanceBudgetMetricKey =
+  | 'fps'
+  | 'maxFrameTime'
+  | 'inferredDroppedFrames'
+  | 'inpMs'
+  | 'firstInputDelay'
+  | 'longTasks'
+  | 'totalBlockingTime'
+  | 'loafCount'
+  | 'totalLoafBlockingDuration'
+  | 'layoutShiftScore'
+  | 'domMutationsPerSecond'
+  | 'memoryDeltaMB'
+  | 'domElements'
+  | 'scriptResourceLoadTime'
+  | 'layerPromotionCandidates'
+  | 'reactPostMountMaxDuration'
+  | 'reactRenderCount'
+  | 'slowReactUpdates'
+  | 'maxCommitLag'
+
+/**
+ * Per-metric budget overrides for report evaluation.
+ * Pass a single number to set a hard error threshold (with no separate warning band),
+ * or `{warning, error}` to customize both bounds.
+ * For `fps` (higher is better), values below `warning` warn and below `error` fail.
+ * For all other metrics (lower is better), values above `warning` warn and above `error` fail.
+ *
+ * @experimental
+ */
+export type PerformanceBudgets = Partial<Record<PerformanceBudgetMetricKey, number | PerformanceBudgetOverride>>
 
 /**
  * Parameters for the performance panel addon.
@@ -855,6 +873,30 @@ export const DEFAULT_METRICS: PerformanceMetrics = {
 export interface PerformancePanelParameters {
   /** When true, skips performance monitoring for this story. */
   disable?: boolean
+  /**
+   * When true, collects metrics and attaches a `performance` report in Storybook `afterEach` even when the panel is closed.
+   *
+   * @experimental
+   */
+  report?: boolean
+  /**
+   * When true (and reporting is active), throws in `afterEach` if any metric reaches error status.
+   *
+   * @experimental
+   */
+  failOnError?: boolean
+  /**
+   * Optional settle wait in ms after 2 animation frames before `afterEach` evaluates the report (default `0`, clamped `0..5000`).
+   *
+   * @experimental
+   */
+  settleMs?: number
+  /**
+   * Optional per-metric budget overrides for report evaluation.
+   *
+   * @experimental
+   */
+  budgets?: PerformanceBudgets
 }
 
 /** Status variant for color-coded display */

@@ -25,9 +25,9 @@ describe('InputCollector', () => {
       expect(metrics.inputLatencies).toEqual([])
       expect(metrics.maxInputLatency).toBe(0)
       expect(metrics.inputJitter).toBe(0)
-      expect(metrics.paintTimes).toEqual([])
-      expect(metrics.maxPaintTime).toBe(0)
-      expect(metrics.paintJitter).toBe(0)
+      expect(metrics.pointerFrameIntervals).toEqual([])
+      expect(metrics.maxPointerFrameInterval).toBe(0)
+      expect(metrics.pointerFrameJitter).toBe(0)
       expect(metrics.interactionCount).toBe(0)
       expect(metrics.interactionLatencies).toEqual([])
       expect(metrics.inpMs).toBe(0)
@@ -141,9 +141,9 @@ describe('InputCollector', () => {
       expect(metrics.inputLatencies).toEqual([])
       expect(metrics.maxInputLatency).toBe(0)
       expect(metrics.inputJitter).toBe(0)
-      expect(metrics.paintTimes).toEqual([])
-      expect(metrics.maxPaintTime).toBe(0)
-      expect(metrics.paintJitter).toBe(0)
+      expect(metrics.pointerFrameIntervals).toEqual([])
+      expect(metrics.maxPointerFrameInterval).toBe(0)
+      expect(metrics.pointerFrameJitter).toBe(0)
       expect(metrics.interactionCount).toBe(0)
       expect(metrics.interactionLatencies).toEqual([])
       expect(metrics.inpMs).toBe(0)
@@ -165,6 +165,7 @@ describe('InputCollector', () => {
 
   it('counts only interactions observed during the current story', () => {
     const observerCallbacks: PerformanceObserverCallback[] = []
+    const observeCalls: PerformanceObserverInit[] = []
     vi.spyOn(performance, 'interactionCount', 'get').mockImplementation(() => undefined as unknown as number)
     vi.stubGlobal(
       'PerformanceObserver',
@@ -173,8 +174,8 @@ describe('InputCollector', () => {
         constructor(callback: PerformanceObserverCallback) {
           observerCallbacks.push(callback)
         }
-        observe() {
-          /* empty */
+        observe(options: PerformanceObserverInit) {
+          observeCalls.push(options)
         }
         disconnect() {
           /* empty */
@@ -182,9 +183,17 @@ describe('InputCollector', () => {
       },
     )
 
-    const scopedCollector = new InputCollector()
     const staleStartTime = performance.now() - 1
+    const scopedCollector = new InputCollector()
+    vi.advanceTimersByTime(50)
+    const mountInteractionTime = performance.now() - 25
     scopedCollector.start()
+
+    expect(observeCalls).toEqual([
+      expect.objectContaining({type: 'event', buffered: true}),
+      {type: 'first-input', buffered: true},
+    ])
+
     observerCallbacks[0]?.(
       {
         getEntries: () => [
@@ -197,10 +206,10 @@ describe('InputCollector', () => {
             name: 'click',
           },
           {
-            startTime: performance.now(),
+            startTime: mountInteractionTime,
             duration: 40,
-            processingStart: performance.now() + 5,
-            processingEnd: performance.now() + 10,
+            processingStart: mountInteractionTime + 5,
+            processingEnd: mountInteractionTime + 10,
             interactionId: 2,
             name: 'click',
           },
@@ -208,8 +217,115 @@ describe('InputCollector', () => {
       } as unknown as PerformanceObserverEntryList,
       {} as PerformanceObserver,
     )
+    observerCallbacks[1]?.(
+      {
+        getEntries: () => [
+          {
+            startTime: staleStartTime,
+            processingStart: staleStartTime + 15,
+            name: 'keydown',
+          },
+          {
+            startTime: mountInteractionTime,
+            processingStart: mountInteractionTime + 5,
+            name: 'click',
+          },
+        ],
+      } as unknown as PerformanceObserverEntryList,
+      {} as PerformanceObserver,
+    )
 
-    expect(scopedCollector.getMetrics()).toMatchObject({interactionCount: 1, inpMs: 40})
+    expect(scopedCollector.getMetrics()).toMatchObject({
+      interactionCount: 1,
+      inpMs: 40,
+      firstInputDelay: 5,
+      firstInputType: 'click',
+    })
+    scopedCollector.stop()
+  })
+
+  it('disables buffering and advances epoch when restarted after stop', () => {
+    const observerCallbacks: PerformanceObserverCallback[] = []
+    const observeCalls: PerformanceObserverInit[] = []
+    vi.spyOn(performance, 'interactionCount', 'get').mockImplementation(() => undefined as unknown as number)
+    vi.stubGlobal(
+      'PerformanceObserver',
+      class MockPerformanceObserver {
+        static supportedEntryTypes = ['event', 'first-input']
+        constructor(callback: PerformanceObserverCallback) {
+          observerCallbacks.push(callback)
+        }
+        observe(options: PerformanceObserverInit) {
+          observeCalls.push(options)
+        }
+        disconnect() {
+          /* empty */
+        }
+      },
+    )
+
+    const scopedCollector = new InputCollector()
+    const firstInteractionTime = performance.now() + 10
+    vi.advanceTimersByTime(50)
+    scopedCollector.start()
+
+    observerCallbacks[0]?.(
+      {
+        getEntries: () => [
+          {
+            startTime: firstInteractionTime,
+            duration: 40,
+            processingStart: firstInteractionTime + 5,
+            processingEnd: firstInteractionTime + 10,
+            interactionId: 7,
+            name: 'click',
+          },
+        ],
+      } as unknown as PerformanceObserverEntryList,
+      {} as PerformanceObserver,
+    )
+    expect(scopedCollector.getMetrics().interactionsByType).toEqual({click: 1})
+
+    scopedCollector.stop()
+    vi.advanceTimersByTime(100)
+    const afterReopenTime = performance.now() + 5
+    scopedCollector.start()
+
+    expect(observeCalls).toEqual([
+      expect.objectContaining({type: 'event', buffered: true}),
+      {type: 'first-input', buffered: true},
+      expect.objectContaining({type: 'event', buffered: false}),
+      {type: 'first-input', buffered: false},
+    ])
+
+    observerCallbacks[2]?.(
+      {
+        getEntries: () => [
+          {
+            startTime: firstInteractionTime,
+            duration: 40,
+            processingStart: firstInteractionTime + 5,
+            processingEnd: firstInteractionTime + 10,
+            interactionId: 7,
+            name: 'click',
+          },
+          {
+            startTime: afterReopenTime,
+            duration: 60,
+            processingStart: afterReopenTime + 5,
+            processingEnd: afterReopenTime + 10,
+            interactionId: 14,
+            name: 'click',
+          },
+        ],
+      } as unknown as PerformanceObserverEntryList,
+      {} as PerformanceObserver,
+    )
+
+    expect(scopedCollector.getMetrics()).toMatchObject({
+      interactionsByType: {click: 2},
+      inpMs: 60,
+    })
     scopedCollector.stop()
   })
 
@@ -269,6 +385,18 @@ describe('InputCollector', () => {
     nativeInteractionCount = 14
 
     expect(scopedCollector.getMetrics().interactionCount).toBe(2)
+    scopedCollector.stop()
+  })
+
+  it('counts native interactions that happened between construction and the first start', () => {
+    let nativeInteractionCount = 12
+    vi.spyOn(performance, 'interactionCount', 'get').mockImplementation(() => nativeInteractionCount)
+
+    const scopedCollector = new InputCollector()
+    nativeInteractionCount = 13
+    scopedCollector.start()
+
+    expect(scopedCollector.getMetrics().interactionCount).toBe(1)
     scopedCollector.stop()
   })
 

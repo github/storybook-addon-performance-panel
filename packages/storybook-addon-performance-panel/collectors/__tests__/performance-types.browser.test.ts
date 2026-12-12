@@ -96,12 +96,20 @@ describe('THRESHOLDS', () => {
     expect(THRESHOLDS.TBT_DANGER).toBe(600)
   })
 
-  it('normalizes deprecated DOM mutation thresholds to a per-second rate', () => {
-    const deprecatedThresholds = THRESHOLDS as unknown as Record<string, number>
-    expect(deprecatedThresholds.DOM_MUTATIONS_WARNING).toBe(50)
-    expect(deprecatedThresholds.DOM_MUTATIONS_DANGER).toBe(200)
+  it('sets DOM mutation thresholds as a per-second rate', () => {
     expect(THRESHOLDS.DOM_MUTATIONS_PER_SECOND_WARNING).toBe(250)
     expect(THRESHOLDS.DOM_MUTATIONS_PER_SECOND_DANGER).toBe(1000)
+  })
+
+  it('has FID, DOM, script load time, and React render count thresholds in correct order', () => {
+    expect(THRESHOLDS.FID_GOOD).toBe(100)
+    expect(THRESHOLDS.FID_WARNING).toBe(300)
+    expect(THRESHOLDS.DOM_ELEMENTS_WARNING).toBe(1500)
+    expect(THRESHOLDS.DOM_ELEMENTS_DANGER).toBe(3000)
+    expect(THRESHOLDS.SCRIPT_LOAD_TIME_WARNING).toBe(500)
+    expect(THRESHOLDS.SCRIPT_LOAD_TIME_DANGER).toBe(1500)
+    expect(THRESHOLDS.REACT_RENDER_COUNT_WARNING).toBe(20)
+    expect(THRESHOLDS.REACT_RENDER_COUNT_DANGER).toBe(50)
   })
 })
 
@@ -126,16 +134,18 @@ describe('DEFAULT_METRICS', () => {
     expect(DEFAULT_METRICS.memoryHistory).toEqual([])
   })
 
-  it('initializes corrected metric aliases', () => {
-    const deprecatedMetrics = DEFAULT_METRICS as unknown as Record<string, unknown>
-    expect(DEFAULT_METRICS.inferredDroppedFrames).toBe(deprecatedMetrics.droppedFrames)
-    expect(DEFAULT_METRICS.pointerFrameInterval).toBe(deprecatedMetrics.paintTime)
-    expect(DEFAULT_METRICS.maxPointerFrameInterval).toBe(deprecatedMetrics.maxPaintTime)
-    expect(DEFAULT_METRICS.pointerFrameJitter).toBe(deprecatedMetrics.paintJitter)
-    expect(DEFAULT_METRICS.initialPaintMilestones).toBe(deprecatedMetrics.paintCount)
-    expect(DEFAULT_METRICS.scriptResourceLoadTime).toBe(deprecatedMetrics.scriptEvalTime)
-    expect(DEFAULT_METRICS.layerPromotionCandidates).toBe(deprecatedMetrics.compositorLayers)
+  it('initializes canonical metric fields', () => {
+    expect(DEFAULT_METRICS.inferredDroppedFrames).toBe(0)
+    expect(DEFAULT_METRICS.pointerFrameInterval).toBe(0)
+    expect(DEFAULT_METRICS.maxPointerFrameInterval).toBe(0)
+    expect(DEFAULT_METRICS.pointerFrameJitter).toBe(0)
+    expect(DEFAULT_METRICS.initialPaintMilestones).toBe(0)
+    expect(DEFAULT_METRICS.scriptResourceLoadTime).toBe(0)
+    expect(DEFAULT_METRICS.layerPromotionCandidates).toBeNull()
     expect(DEFAULT_METRICS.domMutationsPerSecond).toBe(0)
+    expect(DEFAULT_METRICS.avgInputDelay).toBe(0)
+    expect(DEFAULT_METRICS.avgProcessingTime).toBe(0)
+    expect(DEFAULT_METRICS.avgPresentationDelay).toBe(0)
   })
 })
 
@@ -155,31 +165,42 @@ describe('PERFORMANCE_METRIC_METADATA', () => {
       quality: 'medium',
       unit: 'per-second',
     })
+    expect(PERFORMANCE_METRIC_METADATA.avgInputDelay).toEqual({
+      provenance: 'derived',
+      quality: 'high',
+      unit: 'milliseconds',
+    })
+    expect(PERFORMANCE_METRIC_METADATA.avgProcessingTime).toEqual({
+      provenance: 'derived',
+      quality: 'high',
+      unit: 'milliseconds',
+    })
+    expect(PERFORMANCE_METRIC_METADATA.avgPresentationDelay).toEqual({
+      provenance: 'derived',
+      quality: 'high',
+      unit: 'milliseconds',
+    })
     expect(PERFORMANCE_METRIC_METADATA.layerPromotionCandidates.quality).toBe('low')
     expect(PERFORMANCE_METRIC_METADATA.estimatedRefreshRate.unit).toBe('hertz')
     expect(PERFORMANCE_METRIC_METADATA.inferredDroppedFrames.provenance).toBe('heuristic')
-    expect(PERFORMANCE_METRIC_METADATA.forcedReflowCount).toEqual({
-      provenance: 'unsupported',
-      quality: 'unavailable',
-      unit: 'count',
-    })
-    expect(PERFORMANCE_METRIC_METADATA.eventListenerCount.quality).toBe('unavailable')
-    expect(PERFORMANCE_METRIC_METADATA.observerCount.quality).toBe('unavailable')
   })
 })
 
 describe('Addon identifiers', () => {
   it('has correct addon ID', () => {
-    expect(ADDON_ID).toBe('primer-performance-monitor')
+    expect(ADDON_ID).toBe('storybook-addon-performance-panel')
   })
 
   it('has panel ID derived from addon ID', () => {
-    expect(PANEL_ID).toBe('primer-performance-monitor/panel')
+    expect(PANEL_ID).toBe('storybook-addon-performance-panel/panel')
   })
 
   it('has event names namespaced with addon ID', () => {
     expect(PERF_EVENTS.METRICS_UPDATE).toContain(ADDON_ID)
     expect(PERF_EVENTS.RESET).toContain(ADDON_ID)
     expect(PERF_EVENTS.REQUEST_METRICS).toContain(ADDON_ID)
+    expect(PERF_EVENTS.REQUEST_REPORT).toContain(ADDON_ID)
+    expect(PERF_EVENTS.REPORT_RESPONSE).toContain(ADDON_ID)
+    expect(PERF_EVENTS.CANCEL_REPORT).toContain(ADDON_ID)
   })
 })

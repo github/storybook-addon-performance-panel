@@ -1,6 +1,6 @@
 import {defineConfig, type UserConfig} from 'tsdown'
 
-const NODE_TARGET = 'node20.19' // Minimum Node version supported by Storybook 10
+const NODE_TARGET = 'node24' // Minimum Node version (Node 24+)
 const isWatch = process.argv.includes('--watch')
 
 export default defineConfig(async () => {
@@ -20,7 +20,7 @@ export default defineConfig(async () => {
   } = packageJson
 
   const commonConfig: UserConfig = {
-    clean: false,
+    clean: !isWatch,
     format: ['esm'],
     treeshake: true,
     tsconfig: 'tsconfig.build.json',
@@ -51,10 +51,6 @@ export default defineConfig(async () => {
       entry: managerEntries,
       platform: 'browser',
       target: 'esnext', // we can use esnext for manager entries since Storybook will bundle the addon's manager entries again anyway
-      // Use separate tsconfig with classic JSX transform for manager entries
-      // to avoid React 19 runtime issues with Storybook's manager builder
-      // (see storybookjs/storybook#32095)
-      tsconfig: 'tsconfig.manager.json',
     })
   }
 

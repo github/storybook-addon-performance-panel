@@ -89,6 +89,43 @@ export interface LongAnimationFrameMetrics {
 }
 
 /**
+ * Minimal window interface required to observe Long Animation Frames.
+ */
+export type LoAFObserverWindow = Pick<Window & typeof globalThis, 'PerformanceObserver'> & {
+  performance: Pick<Performance, 'now'>
+}
+
+/**
+ * Optional overrides for LongAnimationFrameCollector window resolution.
+ */
+export interface LongAnimationFrameCollectorOptions {
+  /** Override the window used to construct PerformanceObserver and read performance.now() (defaults to same-origin window.top). */
+  observerWindow?: LoAFObserverWindow | null
+  /** Override the preview window used to attribute scripts when observing window.top (defaults to window). */
+  previewWindow?: Window | null
+}
+
+/**
+ * Resolve the default window to observe for LoAF entries.
+ * Chromium only dispatches `long-animation-frame` entries to the top-level document,
+ * so inside a same-origin iframe (such as Storybook's preview iframe) we observe `window.top`.
+ * In a cross-origin iframe, accessing `window.top` throws a SecurityError and we return `null`.
+ */
+function resolveDefaultLoafWindow(): LoAFObserverWindow | null {
+  if (typeof window === 'undefined') return null
+  if (!window.top || window === window.top) return window
+  try {
+    const topWin = window.top as Window & Partial<typeof globalThis>
+    if (typeof topWin.PerformanceObserver === 'function' && typeof topWin.performance.now === 'function') {
+      return topWin as LoAFObserverWindow
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Collects Long Animation Frame metrics using PerformanceObserver.
  *
  * The Long Animation Frames API provides detailed attribution for what
@@ -115,29 +152,48 @@ export class LongAnimationFrameCollector implements MetricCollector<LongAnimatio
   #worstLoaf: LongAnimationFrameMetrics['worstLoaf'] = null
   /** Entries before this timestamp belong to an earlier story or reset. */
   #epochMs = 0
+  /** Set by reset(): a frame that began before an explicit reset must not leak its pre-reset work into the new report. */
+  #epochFromReset = false
+  #hasStarted = false
 
+  #observerWindow: LoAFObserverWindow | null
+  #previewWindow: Window | null
   #observer: PerformanceObserver | null = null
+  #pageHideTarget: Window | null = null
   #overheadTelemetry: OverheadTelemetry | undefined
 
-  constructor(overheadTelemetry?: OverheadTelemetry) {
+  constructor(overheadTelemetry?: OverheadTelemetry, options?: LongAnimationFrameCollectorOptions) {
     this.#overheadTelemetry = overheadTelemetry
+    this.#previewWindow =
+      options?.previewWindow !== undefined ? options.previewWindow : typeof window !== 'undefined' ? window : null
+    this.#observerWindow = options?.observerWindow !== undefined ? options.observerWindow : resolveDefaultLoafWindow()
     this.#loafSupported = this.#checkSupport()
+    this.#epochMs = this.#now()
+  }
+
+  #now(): number {
+    return this.#observerWindow?.performance.now() ?? 0
   }
 
   #checkSupport(): boolean {
     try {
-      return PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')
+      return this.#observerWindow?.PerformanceObserver.supportedEntryTypes.includes('long-animation-frame') ?? false
     } catch {
       return false
     }
   }
 
   start(): void {
-    if (!this.#loafSupported) return
+    if (!this.#loafSupported || !this.#observerWindow || this.#observer) return
 
-    this.#epochMs = performance.now()
+    const isFirstStart = !this.#hasStarted
+    this.#hasStarted = true
+    if (!isFirstStart) {
+      this.#epochMs = this.#now()
+    }
+
     try {
-      this.#observer = new PerformanceObserver(list => {
+      this.#observer = new this.#observerWindow.PerformanceObserver(list => {
         const processEntries = () => {
           for (const entry of list.getEntries()) {
             this.#processEntry(entry as PerformanceLongAnimationFrameTiming)
@@ -149,21 +205,46 @@ export class LongAnimationFrameCollector implements MetricCollector<LongAnimatio
           processEntries()
         }
       })
-      this.#observer.observe({type: 'long-animation-frame', buffered: true})
+      this.#observer.observe({type: 'long-animation-frame', buffered: isFirstStart})
+
+      // An observer on another window outlives a preview reload and would retain this collector and the old realm.
+      if (this.#previewWindow !== null && (this.#observerWindow as unknown) !== (this.#previewWindow as unknown)) {
+        this.#previewWindow.addEventListener('pagehide', this.#handlePreviewPageHide)
+        this.#pageHideTarget = this.#previewWindow
+      }
     } catch {
+      this.#observer = null
       this.#loafSupported = false
     }
   }
 
   #processEntry(entry: PerformanceLongAnimationFrameTiming): void {
-    if (entry.startTime < this.#epochMs) return
+    // Before any reset, compare the frame end time since a story's mount frame begins before the decorator constructs
+    // the collector. After a reset, require the frame to start in the new epoch so pre-reset work is not counted.
+    const outsideEpoch = this.#epochFromReset
+      ? entry.startTime < this.#epochMs
+      : entry.startTime + entry.duration <= this.#epochMs
+    if (outsideEpoch) return
+
+    const rawScripts = entry.scripts ?? []
+    let scripts: readonly PerformanceScriptTiming[]
+    if ((this.#observerWindow as unknown) !== (this.#previewWindow as unknown) && this.#previewWindow !== null) {
+      if (rawScripts.length > 0) {
+        const previewScripts = rawScripts.filter(script => script.window === this.#previewWindow)
+        // Skip frames whose scripts all belong to the Storybook manager or another frame.
+        if (previewScripts.length === 0) return
+        scripts = previewScripts
+      } else {
+        scripts = []
+      }
+    } else {
+      scripts = rawScripts
+    }
 
     this.#loafCount++
     this.#totalBlockingDuration += entry.blockingDuration
 
     addToWindow(this.#loafDurations, entry.duration, LOAF_HISTORY_WINDOW)
-
-    const scripts = entry.scripts ?? []
 
     // Track scripts
     if (scripts.length > 0) {
@@ -220,8 +301,16 @@ export class LongAnimationFrameCollector implements MetricCollector<LongAnimatio
   }
 
   stop(): void {
+    this.#pageHideTarget?.removeEventListener('pagehide', this.#handlePreviewPageHide)
+    this.#pageHideTarget = null
     this.#observer?.disconnect()
     this.#observer = null
+  }
+
+  #handlePreviewPageHide = (event: PageTransitionEvent): void => {
+    // A persisted page may be restored from the back/forward cache, so keep observing.
+    if (event.persisted) return
+    this.stop()
   }
 
   reset(): void {
@@ -234,7 +323,8 @@ export class LongAnimationFrameCollector implements MetricCollector<LongAnimatio
     this.#loafsWithForcedStyleAndLayout = 0
     this.#lastLoaf = null
     this.#worstLoaf = null
-    this.#epochMs = performance.now()
+    this.#epochMs = this.#now()
+    this.#epochFromReset = true
   }
 
   getMetrics(): LongAnimationFrameMetrics {

@@ -4,9 +4,11 @@ A Storybook addon that provides real-time performance monitoring for stories. It
 
 ## Installation
 
-### React projects
+Requires Storybook 11+ (`^11.0.0`), Node 24+, and **React 18+ or 19+** (`^18 || ^19`) when using `./react`.
 
-Add the addon preset to `.storybook/main.ts`:
+### Non-React projects (default)
+
+The default entry works with HTML, Vue, Svelte, Web Components, and any other Storybook framework with no React dependency. It collects all browser-level metrics and hides the React Performance section in the panel.
 
 ```ts
 // .storybook/main.ts
@@ -20,6 +22,27 @@ Register its preview annotations for CSF Next type safety:
 ```ts
 // .storybook/preview.ts
 import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel'
+import {definePreview} from '@storybook/html-vite'
+
+export default definePreview({
+  addons: [addonPerformancePanel()],
+})
+```
+
+### React projects
+
+Use the `./react` subpath to include React Profiler metrics alongside browser metrics:
+
+```ts
+// .storybook/main.ts
+const config = {
+  addons: ['@github-ui/storybook-addon-performance-panel/react'],
+}
+```
+
+```ts
+// .storybook/preview.ts
+import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel/react'
 import {definePreview} from '@storybook/react-vite'
 
 export default definePreview({
@@ -27,18 +50,9 @@ export default definePreview({
 })
 ```
 
-### Non-React projects
+> Note: `@github-ui/storybook-addon-performance-panel/universal` remains in v2 as a deprecated alias to the default entry.
 
-Use the `./universal` subpath for HTML, Vue, Svelte, Web Components, and other frameworks:
-
-```ts
-// .storybook/main.ts
-const config = {
-  addons: ['@github-ui/storybook-addon-performance-panel/universal'],
-}
-```
-
-The preset registers the panel and applies the performance monitoring decorator globally. The universal entry omits React Profiler metrics.
+The preset registers the panel and applies the performance monitoring decorator globally.
 
 ## Usage
 
@@ -51,33 +65,131 @@ The performance panel automatically detects the Storybook view mode:
 - **Story/Canvas view**: Full performance metrics are collected and displayed
 - **Docs view**: A message is shown indicating that metrics are optimized for Canvas view, since docs mode renders stories in iframes which affects timing accuracy
 
+## Headless CI, Vitest Reporting & MCP / AI Agent Collection (Experimental)
+
+> **Experimental:** The `./test` helpers, report schema, `parameters.performancePanel` reporting options, browser bridge (`window.__STORYBOOK_PERFORMANCE__`), and `/__performance-panel/report` dev-server endpoint are experimental and may change in v2.x minor releases as Storybook's MCP and Open Services APIs mature.
+
+You can collect structured performance metrics and reports without opening the manager UI:
+
+**Requirements:**
+
+- **Real browser required:** headless collection (`./test` and `afterEach`) requires a real browser runner (for example `@storybook/addon-vitest` with `@vitest/browser-playwright` and Playwright browsers, or Playwright directly). Simulated DOM environments (`jsdom`, `happy-dom`) do not provide real `PerformanceObserver`, layout, paint, or `requestAnimationFrame` timing.
+- **Chromium for full CI budgets:** LoAF, CLS, Long Tasks, Element Timing, and memory metrics require Chromium (Firefox and WebKit report those metrics as `0`, `null`, or `false`). Pass `--enable-precise-memory-info` to headless Chromium if you assert short-window `memoryDeltaMB` budgets.
+- **Bring your own browser for `/__performance-panel/report`:** the addon has no Playwright runtime dependency and never launches a browser itself; a browser tab, Playwright MCP, or Chrome DevTools MCP must have the story open against `storybook dev`.
+
+### Test helpers (`@github-ui/storybook-addon-performance-panel/test`)
+
+```ts
+import {
+  disableHeadlessCollection,
+  enableHeadlessCollection,
+  evaluatePerformanceReport,
+  getStoryMetrics,
+  getStoryPerformanceReport,
+  summarizePerformanceReport,
+} from '@github-ui/storybook-addon-performance-panel/test'
+```
+
+Use `enableHeadlessCollection()` / `disableHeadlessCollection()` to control background collection in automated runs, `getStoryMetrics()` to read the current `StoryMetricsSnapshot` (`{ storyId, metrics, profilers }`), `getStoryPerformanceReport({ budgets })` to produce a v2 `PerformanceReport` (where programmatic `{ budgets }` shallow-merges over story `parameters.performancePanel.budgets`), `evaluatePerformanceReport()` to evaluate findings against default or custom budgets, `summarizePerformanceReport()` to strip bulky attribution payloads for compact LLM/MCP output, and `formatPerformanceFindings()` to format findings for logs or assertions. Reports include `measurement` metadata (`collecting`, `observedFrames`, `windowMs`, `frameBudget`) and return `status: 'insufficient-data'` instead of a false `'passed'` when collectors were not running, zero frames were observed, or a metric with an explicit budget could not be measured (unsupported browser API, no interactions or story container observed, or no React profiler data). Real warnings and errors still take precedence.
+
+### Storybook 11 `afterEach` reporting and Vitest
+
+When headless collection is active or a story sets `parameters: { performancePanel: { report: true } }`, the addon waits for 2 animation frames (plus optional `parameters.performancePanel.settleMs`) and attaches a structured v2 `PerformanceReport` during Storybook 11's `afterEach` hook via:
+
+```ts
+context.reporting.addReport({
+  type: 'performance',
+  version: 2,
+  result,
+  status,
+})
+```
+
+`@storybook/addon-vitest` captures these reports under `task.meta.reports`. Customize per-story or global thresholds with `parameters.performancePanel.budgets` (either a numeric hard error threshold or `{ warning, error }`; warning-only overrides above a metric's default error bound disable the error tier for that metric) and set `failOnError: true` to throw on error-threshold findings in headless / Vitest test runs (without crashing interactive `storybook dev`) so CI pipelines and `@storybook/addon-mcp` `test-run` surface performance regressions.
+
+### Browser bridge for Playwright MCP and Chrome DevTools MCP
+
+The preview iframe exposes `window.__STORYBOOK_PERFORMANCE__` with:
+
+- `getReport(options?)`: returns a structured v2 `PerformanceReport | null` (accepts optional `{ budgets }`, shallow-merged over story `parameters.performancePanel.budgets`)
+- `getSummaryReport(options?)`: returns a compact `PerformanceReportSummary | null` omitting bulky attribution arrays and `commitLagHistory` (accepts optional `{ budgets }`, shallow-merged over story `parameters.performancePanel.budgets`)
+- `getMetrics()`: returns the latest `StoryMetricsSnapshot | null` (`{ storyId, metrics, profilers }`)
+- `enableHeadlessCollection()` / `disableHeadlessCollection()`: toggles headless collection in the browser session
+
+### Dev-server HTTP JSON bridge for live MCP / agent tooling
+
+`/__performance-panel/report` is an HTTP JSON bridge exposed by Storybook's dev server for MCP tools and AI agents (it is not an MCP Streamable HTTP server itself). While the Storybook dev server is running, request:
+
+```
+GET /__performance-panel/report
+GET /__performance-panel/report?collectMs=1000&timeout=5000&storyId=components-button--primary&detail=summary
+GET /__performance-panel/report?reset=1   # requires the X-Performance-Panel-Reset: 1 header
+```
+
+For example: `curl -H 'X-Performance-Panel-Reset: 1' 'http://localhost:6006/__performance-panel/report?reset=1'`.
+
+Query parameters:
+
+- `collectMs` (`0..5000`, default `0`): collect metrics for a measurement window before evaluating the report
+- `timeout` (`100..10000`, default `2000`): maximum wait time in addition to `collectMs`
+- `reset` (`1` or `true`): reset accumulated metrics before collecting/evaluating; requires the `X-Performance-Panel-Reset: 1` request header (any header-name case)
+- `storyId`: target a specific open preview tab matching the given story ID
+- `detail` (`full` | `summary`, default `full`): pass `summary` to omit bulky attribution arrays and `commitLagHistory`
+
+HTTP status codes:
+
+- `200`: evaluated v2 `PerformanceReport` or `PerformanceReportSummary` JSON (check `status` for `'passed' | 'warning' | 'failed' | 'insufficient-data'`)
+- `403`: cross-site or same-site browser request blocked (`Sec-Fetch-Site: cross-site` or `same-site`; `same-origin`, `none`, and headerless CLI/MCP clients are allowed), or `reset` was requested without the `X-Performance-Panel-Reset: 1` header (`reason: 'reset-header-required'`; the custom header forces browsers to preflight, so web pages cannot reset metrics even when the browser omits `Sec-Fetch-Site`)
+- `404`: no monitored story is currently active in preview, or the requested `?storyId=` is not active in preview (`reason: 'story-mismatch'`); returned when the request deadline (`timeout` + `collectMs`) elapses so a slower tab can still answer
+- `409`: the story changed (`reason: 'story-changed'`) or collection was reset (`reason: 'collection-reset'`) while collecting a windowed report
+- `429`: too many concurrent report requests are already in flight
+- `503`: server channel unavailable, no preview tab is connected, or timed out waiting for preview response
+
+## Migrating from v1
+
+1. Upgrade to Storybook 11+ (`^11.0.0`) and Node 24+.
+2. React projects: switch `.storybook/main.ts` and `.storybook/preview.ts` imports from `@github-ui/storybook-addon-performance-panel` to `@github-ui/storybook-addon-performance-panel/react`. Non-React projects can switch from `@github-ui/storybook-addon-performance-panel/universal` to `@github-ui/storybook-addon-performance-panel` (`./universal` remains as a silent alias in v2).
+3. Replace hardcoded `'primer-performance-monitor/panel'` panel IDs with `'storybook-addon-performance-panel/panel'` (or import `PANEL_ID` / `ADDON_ID`).
+4. Remove imports from `@github-ui/storybook-addon-performance-panel/components` (`PerformanceProvider`, `ProfiledComponent`, `ReactProfilerWrapper`); use `@github-ui/storybook-addon-performance-panel/react` (`withReactProfiler`) instead.
+5. Update removed v1 metric names and drop removed placeholders:
+   - `droppedFrames` -> `inferredDroppedFrames`
+   - `paintTime` -> `pointerFrameInterval`
+   - `maxPaintTime` -> `maxPointerFrameInterval`
+   - `paintCount` -> `initialPaintMilestones`
+   - `paintJitter` -> `pointerFrameJitter`
+   - `domMutationsPerFrame` -> `domMutationsPerSecond`
+   - `scriptEvalTime` -> `scriptResourceLoadTime`
+   - `compositorLayers` -> `layerPromotionCandidates`
+   - Removed: `forcedReflowCount`, `eventListenerCount`, `observerCount`
+6. Remove checks on `MetricProvenance` `'unsupported'` and `MetricQuality` `'unavailable'`, which are no longer part of those types. Use the `*Supported` flags (`loafSupported`, `eventTimingSupported`, `elementTimingSupported`, `longTaskSupported`, `layoutShiftSupported`) or `null` values to detect unsupported metrics.
+
 ## Architecture
 
 The addon consists of two main parts:
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│ Preview Iframe (Decorator)                                      │
-│  ┌─────────────────────┐    ┌─────────────────────────────┐    │
-│  │ PerformanceProvider │───▶│ Metrics Collection          │    │
-│  │   └─ProfiledComponent│   │  • RAF loop (frame timing)  │    │
-│  │       └─Story       │   │  • PerformanceObservers     │    │
-│  └─────────────────────┘   │  • MutationObservers        │    │
-│                             │  • Event listeners          │    │
-│                             │  • React Profiler API       │    │
-│                             └──────────────┬──────────────┘    │
-│                                            │                    │
-│                              channel.emit(METRICS_UPDATE)       │
-└──────────────────────────────────────────────┼──────────────────┘
-                                               │
-                                               ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ Manager (Panel)                                                 │
-│  ┌─────────────────────┐                                        │
-│  │ PerformancePanel    │◀── useChannel(METRICS_UPDATE)          │
-│  │   └─MetricsSections │                                        │
-│  └─────────────────────┘                                        │
-└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│ Preview Iframe (Decorators)                                             │
+│  ┌────────────────────────────────┐    ┌──────────────────────────────┐ │
+│  │ withPerformanceMonitor         │───▶│ PerformanceMonitorCore       │ │
+│  │  └─ withReactProfiler (./react)│    │  • RAF loop (frame timing)   │ │
+│  │      └─ Story                  │    │  • PerformanceObservers      │ │
+│  └────────────────────────────────┘    │  • MutationObservers         │ │
+│                                        │  • Event listeners           │ │
+│                                        │  • React Profiler (./react)  │ │
+│                                        └──────────────┬───────────────┘ │
+│                                                       │                 │
+│                                         channel.emit(METRICS_UPDATE)    │
+└───────────────────────────────────────────────────────┼─────────────────┘
+                                                        │
+                                                        ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│ Manager (Panel)                                                         │
+│  ┌─────────────────────┐                                                │
+│  │ PerformancePanel    │◀── useChannel(METRICS_UPDATE)                  │
+│  │   └─MetricsSections │                                                │
+│  └─────────────────────┘                                                │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Metrics Collected
@@ -173,36 +285,56 @@ Metrics are color-coded based on Web Vitals standards:
 
 The addon follows [Storybook addon best practices](https://storybook.js.org/docs/addons/writing-presets) with the following entry points:
 
-### React projects (default)
+### Universal projects (default: HTML, Vue, Svelte, Web Components, etc.)
 
 ```typescript
-// CSF factory entry — used in preview.ts with definePreview()
+// CSF factory entry (used in preview.ts with definePreview())
+// Also exports ADDON_ID, PANEL_ID, withPerformanceMonitor, and types
 import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel'
 
-// Preset — registers the manager panel (used in main.ts addons array)
+// Preset (registers the manager panel; used in main.ts addons array)
 import '@github-ui/storybook-addon-performance-panel/preset'
 
-// Preview annotations — used internally by the preset
+// Preview annotations (used internally by the preset)
 import '@github-ui/storybook-addon-performance-panel/preview'
 
-// Manager — registers the panel UI in Storybook's manager
+// Manager (registers the panel UI in Storybook's manager)
 import '@github-ui/storybook-addon-performance-panel/manager'
 ```
 
-### Non-React projects (HTML, Vue, Svelte, Web Components, etc.)
+The default entry collects all browser-level metrics (frame timing, CLS, INP, etc.) with no React dependency. The React Performance section is automatically hidden in the panel. The legacy `./universal`, `./universal/preset`, and `./universal/preview` subpaths remain in v2 as deprecated aliases to the default entry.
 
-Use the `./universal` subpath — no React dependency:
+### React projects
+
+Use the `./react` subpath to include React Profiler metrics (`withReactProfiler` in addition to universal exports):
 
 ```typescript
-// CSF factory entry — used in preview.ts with definePreview()
-import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel/universal'
+// CSF factory entry (used in preview.ts with definePreview())
+// Also exports ADDON_ID, PANEL_ID, withReactProfiler, and universal exports
+import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel/react'
 
-// Preset — registers the manager panel (used in main.ts addons array)
-// Uses the same preset and manager as the React entry
-import '@github-ui/storybook-addon-performance-panel/preset'
+// Preset (registers the manager panel and React preview entry in main.ts)
+import '@github-ui/storybook-addon-performance-panel/react/preset'
+
+// Preview annotations (used internally by the React preset)
+import '@github-ui/storybook-addon-performance-panel/react/preview'
 ```
 
-The universal entry collects all browser-level metrics (frame timing, CLS, INP, etc.) but omits React Profiler metrics. The React Performance section is automatically hidden in the panel.
+### Headless & test helpers
+
+```typescript
+import {
+  disableHeadlessCollection,
+  enableHeadlessCollection,
+  evaluatePerformanceReport,
+  getStoryMetrics,
+  getStoryPerformanceReport,
+} from '@github-ui/storybook-addon-performance-panel/test'
+```
+
+### Addon & panel IDs
+
+`ADDON_ID` (`'storybook-addon-performance-panel'`) and `PANEL_ID` (`'storybook-addon-performance-panel/panel'`) are exported from both `.` and `./react`.
 
 ### Metric contract metadata
 
@@ -215,7 +347,7 @@ const {provenance, quality, unit} = PERFORMANCE_METRIC_METADATA.pointerFrameInte
 // {provenance: 'heuristic', quality: 'low', unit: 'milliseconds'}
 ```
 
-Quality is `high` for direct or deterministic signals, `medium` for sampled or browser-limited values, `low` for heuristic proxies, and `unavailable` for unsupported compatibility placeholders. This metadata is invariant and is not repeated in live channel payloads.
+Quality is `high` for direct or deterministic signals, `medium` for sampled or browser-limited values, and `low` for heuristic proxies. This metadata is invariant and is not repeated in live channel payloads.
 
 ## Collection Lifecycle
 
@@ -278,9 +410,11 @@ The benchmark also measures a fully populated bounded-attribution payload and pr
 
 ## Related Files
 
-- [performance-decorator.tsx](./performance-decorator.tsx) - Metrics collection in preview iframe
+- [decorators/universal.ts](./decorators/universal.ts) - Universal `withPerformanceMonitor` decorator
+- [decorators/react.tsx](./decorators/react.tsx) - React `withReactProfiler` decorator
+- [core/preview-core.ts](./core/preview-core.ts) - `PerformanceMonitorCore` preview collection engine
+- [core/performance-types.ts](./core/performance-types.ts) - Shared types and constants
 - [performance-panel.tsx](./performance-panel.tsx) - UI panel in manager
-- [performance-types.ts](./performance-types.ts) - Shared types and constants
 - [collectors/](./collectors/) - Modular metric collector classes
 
 ---
@@ -334,7 +468,7 @@ Start by scanning these key indicators:
 **Symptoms:**
 - FPS drops below 55
 - High `Frame Time` (>16.7ms)
-- `Dropped Frames` increasing
+- `Inferred Drops` increasing
 - `Frame Jitter` spikes
 
 **Where to Look:**

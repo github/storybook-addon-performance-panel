@@ -10,13 +10,15 @@ The metrics panel appears as a **⚡ Performance** tab at the bottom of Storyboo
 
 ## Quick Start
 
+Requires Storybook 11+ (`^11.0.0`) and Node 24+.
+
 ```bash
 npm install @github-ui/storybook-addon-performance-panel
 ```
 
-### React projects
+### Non-React projects (default)
 
-Register the addon panel in your Storybook main config:
+The default entry collects all browser-level metrics with no React dependency and hides the React Performance section automatically:
 
 ```ts
 // .storybook/main.ts
@@ -25,11 +27,22 @@ const config = {
 }
 ```
 
+### React projects
+
+Use the `./react` subpath to include React Profiler metrics alongside browser metrics:
+
+```ts
+// .storybook/main.ts
+const config = {
+  addons: ['@github-ui/storybook-addon-performance-panel/react'],
+}
+```
+
 Compose the addon in your preview for the decorator and full type inference:
 
 ```ts
 // .storybook/preview.ts
-import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel'
+import addonPerformancePanel from '@github-ui/storybook-addon-performance-panel/react'
 import {definePreview} from '@storybook/react-vite'
 
 export default definePreview({
@@ -37,33 +50,35 @@ export default definePreview({
 })
 ```
 
+> Note: `@github-ui/storybook-addon-performance-panel/universal` remains in v2 as a deprecated alias to the default entry.
+
 All stories automatically get performance monitoring. Use `preview.meta()` and `meta.story()` for the CSF factory API.
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│ Preview Iframe (Decorator)                                      │
-│  ┌─────────────────────┐    ┌─────────────────────────────┐    │
-│  │ PerformanceProvider │───▶│ Metrics Collection          │    │
-│  │   └─ProfiledComponent│   │  • RAF loop (frame timing)  │    │
-│  │       └─Story       │   │  • PerformanceObservers     │    │
-│  └─────────────────────┘   │  • MutationObservers        │    │
-│                             │  • Event listeners          │    │
-│                             │  • React Profiler API       │    │
-│                             └──────────────┬──────────────┘    │
-│                                            │                    │
-│                              channel.emit(METRICS_UPDATE)       │
-└──────────────────────────────────────────────┼──────────────────┘
-                                               │
-                                               ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ Manager (Panel)                                                 │
-│  ┌─────────────────────┐                                        │
-│  │ PerformancePanel    │◀── useChannel(METRICS_UPDATE)          │
-│  │   └─MetricsSections │                                        │
-│  └─────────────────────┘                                        │
-└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│ Preview Iframe (Decorators)                                             │
+│  ┌────────────────────────────────┐    ┌──────────────────────────────┐ │
+│  │ withPerformanceMonitor         │───▶│ PerformanceMonitorCore       │ │
+│  │  └─ withReactProfiler (./react)│    │  • RAF loop (frame timing)   │ │
+│  │      └─ Story                  │    │  • PerformanceObservers      │ │
+│  └────────────────────────────────┘    │  • MutationObservers         │ │
+│                                        │  • Event listeners           │ │
+│                                        │  • React Profiler (./react)  │ │
+│                                        └──────────────┬───────────────┘ │
+│                                                       │                 │
+│                                         channel.emit(METRICS_UPDATE)    │
+└───────────────────────────────────────────────────────┼─────────────────┘
+                                                        │
+                                                        ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│ Manager (Panel)                                                         │
+│  ┌─────────────────────┐                                                │
+│  │ PerformancePanel    │◀── useChannel(METRICS_UPDATE)                  │
+│  │   └─MetricsSections │                                                │
+│  └─────────────────────┘                                                │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Metrics At a Glance
@@ -78,31 +93,31 @@ All stories automatically get performance monitoring. Use `preview.meta()` and `
   <tbody>
     <tr>
       <td><strong>Frame Timing</strong></td>
-      <td>FPS, frame time, dropped frames, jitter, stability</td>
+      <td>FPS, frame time, inferred drops, refresh estimate, jitter, stability</td>
     </tr>
     <tr>
       <td><strong>Input</strong></td>
-      <td>INP, input latency, FID, interaction breakdown</td>
+      <td>INP, input latency, FID, interaction phase averages (input delay, processing, presentation)</td>
     </tr>
     <tr>
       <td><strong>Main Thread</strong></td>
-      <td>Long tasks, TBT, thrashing, DOM churn</td>
+      <td>Long tasks, TBT, thrashing, DOM churn (per second)</td>
     </tr>
     <tr>
       <td><strong>Long Animation Frames</strong></td>
-      <td>LoAF count, blocking duration, script attribution</td>
+      <td>LoAF count, blocking duration, forced style/layout attribution, script attribution</td>
     </tr>
     <tr>
       <td><strong>Layout Stability</strong></td>
-      <td>CLS, forced reflows, style writes</td>
+      <td>CLS, shift sources, forced layout LoAFs, style writes</td>
     </tr>
     <tr>
       <td><strong>React</strong></td>
-      <td>Mount time, slow updates, P95 duration, render cascades</td>
+      <td>Mount time, slow updates, P95 duration, render cascades (via <code>./react</code>)</td>
     </tr>
     <tr>
-      <td><strong>Memory</strong></td>
-      <td>Heap usage, delta, GC pressure, compositor layers</td>
+      <td><strong>Memory &amp; Resources</strong></td>
+      <td>Heap usage, delta, GC pressure, script resource load time, layer-promotion candidates</td>
     </tr>
   </tbody>
 </table>

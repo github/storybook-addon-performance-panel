@@ -20,7 +20,7 @@ export default defineConfig({
       },
       {
         optimizeDeps: {
-          include: ['vitest-browser-react'],
+          include: ['vitest-browser-react', '@storybook/react', 'storybook/preview-api'],
         },
         test: {
           include: ['**/*.browser.{test,spec}.{ts,tsx}'],

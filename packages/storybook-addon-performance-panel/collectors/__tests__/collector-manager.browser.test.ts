@@ -266,6 +266,7 @@ describe('CollectorManager', () => {
       expect(metrics).toEqual({
         frameTimes: [],
         maxFrameTime: 0,
+        peakFrameTime: 0,
         estimatedRefreshRate: null,
         frameBudget: null,
         observedFrameIntervals: 0,
@@ -299,7 +300,10 @@ describe('CollectorManager', () => {
       expect(metrics).toHaveProperty('frameTime')
       expect(metrics).toHaveProperty('maxFrameTime')
       expect(metrics).toHaveProperty('inputLatency')
-      expect(metrics).toHaveProperty('paintTime')
+      expect(metrics).toHaveProperty('pointerFrameInterval')
+      expect(metrics).toHaveProperty('avgInputDelay')
+      expect(metrics).toHaveProperty('avgProcessingTime')
+      expect(metrics).toHaveProperty('avgPresentationDelay')
 
       // Memory metrics
       expect(metrics).toHaveProperty('memoryUsedMB')
@@ -312,6 +316,7 @@ describe('CollectorManager', () => {
       expect(metrics).toHaveProperty('frameTimeHistory')
 
       // Long task metrics
+      expect(metrics).toHaveProperty('longTaskSupported')
       expect(metrics).toHaveProperty('longTasks')
       expect(metrics).toHaveProperty('longestTask')
       expect(metrics).toHaveProperty('totalBlockingTime')
@@ -323,6 +328,7 @@ describe('CollectorManager', () => {
       expect(metrics).toHaveProperty('loafsWithForcedStyleAndLayout')
 
       // Layout shift metrics
+      expect(metrics).toHaveProperty('layoutShiftSupported')
       expect(metrics).toHaveProperty('layoutShiftScore')
       expect(metrics).toHaveProperty('layoutShiftCount')
       expect(metrics).toHaveProperty('currentSessionCLS')
@@ -336,7 +342,7 @@ describe('CollectorManager', () => {
 
       // DOM metrics
       expect(metrics).toHaveProperty('domElements')
-      expect(metrics).toHaveProperty('forcedReflowCount')
+      expect(metrics).toHaveProperty('layerPromotionCandidates')
 
       // Element timing metrics
       expect(metrics).toHaveProperty('elementTimingSupported')
@@ -418,6 +424,52 @@ describe('CollectorManager', () => {
       expect(metrics).toHaveProperty('memoryDeltaMB')
     })
 
+    it('samples current heap memory while running without calling updateSparklineData()', () => {
+      const perf = performance as Performance & {
+        memory?: {usedJSHeapSize: number; totalJSHeapSize: number; jsHeapSizeLimit: number}
+      }
+      const originalDescriptor = Object.getOwnPropertyDescriptor(perf, 'memory')
+      const setHeapMB = (mb: number) => {
+        Object.defineProperty(perf, 'memory', {
+          value: {
+            usedJSHeapSize: mb * 1024 * 1024,
+            totalJSHeapSize: 200 * 1024 * 1024,
+            jsHeapSizeLimit: 400 * 1024 * 1024,
+          },
+          configurable: true,
+        })
+      }
+
+      try {
+        setHeapMB(50)
+        vi.spyOn(performance, 'now').mockReturnValue(0)
+        manager.start()
+
+        setHeapMB(65)
+        vi.spyOn(performance, 'now').mockReturnValue(1_000)
+
+        const metrics = manager.computeMetrics()
+        expect(metrics.memoryUsedMB).toBe(65)
+        expect(metrics.peakMemoryMB).toBe(65)
+        expect(metrics.memoryDeltaMB).toBe(15)
+        expect(metrics.gcPressure).toBe(15)
+        expect(metrics.memoryHistory).toEqual([])
+
+        // Does not sample when stopped
+        manager.stop()
+        setHeapMB(80)
+        const stoppedMetrics = manager.computeMetrics()
+        expect(stoppedMetrics.memoryUsedMB).toBe(65)
+        expect(stoppedMetrics.peakMemoryMB).toBe(65)
+      } finally {
+        if (originalDescriptor) {
+          Object.defineProperty(perf, 'memory', originalDescriptor)
+        } else {
+          delete perf.memory
+        }
+      }
+    })
+
     it('includes React render metrics', () => {
       manager.start()
       manager.reportRender(createRenderInfo({phase: 'mount', actualDuration: 10}))
@@ -433,20 +485,23 @@ describe('CollectorManager', () => {
       expect(metrics.slowReactUpdates).toBe(1) // 20ms > 16ms
     })
 
-    it('exposes corrected metric aliases without changing deprecated values', () => {
+    it('maps renamed collector fields and interaction timing averages', () => {
       const inputMetrics = manager.collectors.input.getMetrics()
       vi.spyOn(manager.collectors.input, 'getMetrics').mockReturnValue({
         ...inputMetrics,
-        paintTimes: [8, 12],
-        maxPaintTime: 14,
-        paintJitter: 2,
+        pointerFrameIntervals: [8, 12],
+        maxPointerFrameInterval: 14,
+        pointerFrameJitter: 2,
+        avgInputDelay: 4.56,
+        avgProcessingTime: 12.34,
+        avgPresentationDelay: 3.21,
       })
       const paintMetrics = manager.collectors.paint.getMetrics()
       vi.spyOn(manager.collectors.paint, 'getMetrics').mockReturnValue({
         ...paintMetrics,
-        paintCount: 2,
-        scriptEvalTime: 33.3,
-        compositorLayers: 4,
+        initialPaintMilestones: 2,
+        scriptResourceLoadTime: 33.3,
+        layerPromotionCandidates: 4,
       })
       const styleMetrics = manager.collectors.style.getMetrics()
       vi.spyOn(manager.collectors.style, 'getMetrics').mockReturnValue({
@@ -456,22 +511,20 @@ describe('CollectorManager', () => {
       })
 
       const metrics = manager.computeMetrics()
-      const deprecatedMetrics = metrics as unknown as Record<string, unknown>
 
       expect(metrics.pointerFrameInterval).toBe(10)
-      expect(metrics.pointerFrameInterval).toBe(deprecatedMetrics.paintTime)
-      expect(metrics.maxPointerFrameInterval).toBe(deprecatedMetrics.maxPaintTime)
-      expect(metrics.pointerFrameJitter).toBe(deprecatedMetrics.paintJitter)
-      expect(metrics.initialPaintMilestones).toBe(deprecatedMetrics.paintCount)
-      expect(metrics.scriptResourceLoadTime).toBe(deprecatedMetrics.scriptEvalTime)
-      expect(metrics.layerPromotionCandidates).toBe(deprecatedMetrics.compositorLayers)
-      expect(metrics.inferredDroppedFrames).toBe(deprecatedMetrics.droppedFrames)
-      expect(deprecatedMetrics.forcedReflowCount).toBe(0)
-      expect(deprecatedMetrics.domMutationsPerFrame).toBe(3)
+      expect(metrics.maxPointerFrameInterval).toBe(14)
+      expect(metrics.pointerFrameJitter).toBe(2)
+      expect(metrics.avgInputDelay).toBe(4.6)
+      expect(metrics.avgProcessingTime).toBe(12.3)
+      expect(metrics.avgPresentationDelay).toBe(3.2)
+      expect(metrics.initialPaintMilestones).toBe(2)
+      expect(metrics.scriptResourceLoadTime).toBe(33.3)
+      expect(metrics.layerPromotionCandidates).toBe(4)
       expect(metrics.domMutationsPerSecond).toBe(10)
     })
 
-    it('does not report native LoAF evidence as the removed forced-reflow metric', () => {
+    it('reports native LoAF forced style and layout evidence directly', () => {
       const loafMetrics = manager.collectors.loaf.getMetrics()
       vi.spyOn(manager.collectors.loaf, 'getMetrics').mockReturnValue({
         ...loafMetrics,
@@ -480,7 +533,6 @@ describe('CollectorManager', () => {
 
       const metrics = manager.computeMetrics()
       expect(metrics.loafsWithForcedStyleAndLayout).toBe(2)
-      expect((metrics as unknown as Record<string, unknown>).forcedReflowCount).toBe(0)
     })
 
     it('rounds numeric values appropriately', () => {

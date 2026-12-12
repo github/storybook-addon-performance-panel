@@ -139,7 +139,7 @@ export class StyleMutationCollector implements MetricCollector<StyleMetrics> {
     this.#styleWriteCount = 0
     this.#domMutationCount = 0
     this.#domMutationSampleDurationsMs = []
-    this.#lastDomMutationSampleTime = 0
+    this.#lastDomMutationSampleTime = this.#observer ? performance.now() : 0
   }
 
   /** Call on each frame to check for thrashing */
@@ -156,11 +156,20 @@ export class StyleMutationCollector implements MetricCollector<StyleMetrics> {
   }
 
   getMetrics(): StyleMetrics {
+    // Include elapsed idle time after the last sample, otherwise a mostly idle window overstates the rate.
+    const partialElapsedMs = performance.now() - this.#lastDomMutationSampleTime
+    const hasPartialSample =
+      this.#observer !== null &&
+      (this.#domMutationCount > 0 || (this.#domMutationFrames.length > 0 && partialElapsedMs > 0))
     return {
       styleWrites: this.#styleWrites,
       cssVarChanges: this.#cssVarChanges,
-      domMutationFrames: this.#domMutationFrames,
-      domMutationSampleDurationsMs: this.#domMutationSampleDurationsMs,
+      domMutationFrames: hasPartialSample
+        ? [...this.#domMutationFrames, this.#domMutationCount]
+        : [...this.#domMutationFrames],
+      domMutationSampleDurationsMs: hasPartialSample
+        ? [...this.#domMutationSampleDurationsMs, Math.max(1, partialElapsedMs)]
+        : [...this.#domMutationSampleDurationsMs],
       thrashingScore: this.#thrashingScore,
     }
   }

@@ -48,7 +48,7 @@ import {SyncIcon} from '@storybook/icons'
 import React from 'react'
 import {AddonPanel, Badge, Button, Code, PopoverProvider} from 'storybook/internal/components'
 import {useChannel, useStorybookState} from 'storybook/manager-api'
-import {useTheme} from 'storybook/theming'
+import {useTheme} from 'storybook/theming/emotion'
 
 import {computeP95} from './collectors/utils'
 import {
@@ -286,8 +286,6 @@ const Metric = React.memo(function Metric({
 }: MetricProps) {
   const hasDetail = detail != null || reserveDetailSpace === true
   const Container = hasDetail ? MetricItemWithDetail : MetricItem
-  // Spread so Storybook 10 (no `ariaLabel` prop) doesn't fail excess-property checks; 11 requires it.
-  const popoverA11yProps = {ariaLabel: `Info about ${label}`}
 
   return (
     <Container>
@@ -296,7 +294,7 @@ const Metric = React.memo(function Metric({
         {label}
         {isWebVital && <WebVitalBadge>Vital</WebVitalBadge>}
         {tooltip && (
-          <PopoverProvider {...popoverA11yProps} hasChrome={false} popover={tooltip}>
+          <PopoverProvider ariaLabel={`Info about ${label}`} hasChrome={false} popover={tooltip}>
             <InfoIcon type="button" aria-label={`Info about ${label}`}>
               i
             </InfoIcon>
@@ -695,7 +693,9 @@ const InputSection = React.memo(function InputSection({
         detail={firstInputType ? <>{firstInputType}</> : null}
       >
         {firstInputDelay !== null ? (
-          <StatusBadge variant={getStatus(firstInputDelay, 100, 300)}>{Math.round(firstInputDelay)}ms</StatusBadge>
+          <StatusBadge variant={getStatus(firstInputDelay, THRESHOLDS.FID_GOOD, THRESHOLDS.FID_WARNING)}>
+            {Math.round(firstInputDelay)}ms
+          </StatusBadge>
         ) : (
           <SecondaryValue>—</SecondaryValue>
         )}
@@ -740,9 +740,13 @@ const MainThreadSection = React.memo(function MainThreadSection({
   domMutationsPerSecond,
 }: MainThreadSectionProps) {
   const longTaskStatus = getStatus(longTasks, 0, THRESHOLDS.LONG_TASKS_WARNING)
-  const tbtStatus = getStatus(totalBlockingTime, 0, THRESHOLDS.TBT_WARNING)
+  const tbtStatus = getStatus(totalBlockingTime, THRESHOLDS.TBT_WARNING, THRESHOLDS.TBT_DANGER)
   const thrashingStatus = getZeroStatus(thrashingScore)
-  const domMutationStatus = getStatus(domMutationsPerSecond, 0, THRESHOLDS.DOM_MUTATIONS_PER_SECOND_WARNING)
+  const domMutationStatus = getStatus(
+    domMutationsPerSecond,
+    THRESHOLDS.DOM_MUTATIONS_PER_SECOND_WARNING,
+    THRESHOLDS.DOM_MUTATIONS_PER_SECOND_DANGER,
+  )
 
   return (
     <MetricsSection icon="⏱️" title="Main Thread">
@@ -763,7 +767,7 @@ const MainThreadSection = React.memo(function MainThreadSection({
         tooltip="Total Blocking Time - sum of time beyond 50ms for each long task. Correlates to TTI. Good: <200ms, Poor: >600ms."
       >
         <StatusBadge variant={tbtStatus}>
-          <span>{totalBlockingTime === 0 ? '🚀 ' : totalBlockingTime > 600 ? '🧱 ' : '⏳ '}</span>
+          <span>{totalBlockingTime === 0 ? '🚀 ' : totalBlockingTime > THRESHOLDS.TBT_DANGER ? '🧱 ' : '⏳ '}</span>
           <span>{totalBlockingTime}ms</span>
         </StatusBadge>
       </Metric>
@@ -846,9 +850,17 @@ const LoAFSection = React.memo(function LoAFSection({
     )
   }
 
-  const countStatus = getStatus(loafCount, 0, THRESHOLDS.LOAF_COUNT_WARNING)
-  const blockingStatus = getStatus(totalLoafBlockingDuration, 0, THRESHOLDS.LOAF_BLOCKING_WARNING)
-  const durationStatus = getStatus(longestLoafDuration, 0, THRESHOLDS.LOAF_DURATION_WARNING)
+  const countStatus = getStatus(loafCount, THRESHOLDS.LOAF_COUNT_WARNING, THRESHOLDS.LOAF_COUNT_DANGER)
+  const blockingStatus = getStatus(
+    totalLoafBlockingDuration,
+    THRESHOLDS.LOAF_BLOCKING_WARNING,
+    THRESHOLDS.LOAF_BLOCKING_DANGER,
+  )
+  const durationStatus = getStatus(
+    longestLoafDuration,
+    THRESHOLDS.LOAF_DURATION_WARNING,
+    THRESHOLDS.LOAF_DURATION_DANGER,
+  )
 
   return (
     <MetricsSection icon="🎞️" title="Long Animation Frames">
@@ -858,7 +870,7 @@ const LoAFSection = React.memo(function LoAFSection({
         detail={loafsWithScripts > 0 ? <>{loafsWithScripts} with scripts</> : null}
       >
         <StatusBadge variant={countStatus}>
-          <span>{loafCount === 0 ? '✨ ' : loafCount > 10 ? '🐢 ' : '⚠️ '}</span>
+          <span>{loafCount === 0 ? '✨ ' : loafCount > THRESHOLDS.LOAF_COUNT_DANGER ? '🐢 ' : '⚠️ '}</span>
           <span>{loafCount}</span>
         </StatusBadge>
       </Metric>
@@ -869,7 +881,13 @@ const LoAFSection = React.memo(function LoAFSection({
         detail={longestLoafBlockingDuration > 0 ? <>worst: {longestLoafBlockingDuration}ms</> : null}
       >
         <StatusBadge variant={blockingStatus}>
-          <span>{totalLoafBlockingDuration === 0 ? '🚀 ' : totalLoafBlockingDuration > 500 ? '🧱 ' : '⏳ '}</span>
+          <span>
+            {totalLoafBlockingDuration === 0
+              ? '🚀 '
+              : totalLoafBlockingDuration > THRESHOLDS.LOAF_BLOCKING_DANGER
+                ? '🧱 '
+                : '⏳ '}
+          </span>
           <span>{totalLoafBlockingDuration}ms</span>
         </StatusBadge>
       </Metric>
@@ -880,7 +898,9 @@ const LoAFSection = React.memo(function LoAFSection({
         detail={avgLoafDuration > 0 ? <>avg: {avgLoafDuration}ms</> : null}
       >
         <StatusBadge variant={durationStatus}>
-          <span>{longestLoafDuration === 0 ? '✨ ' : longestLoafDuration > 200 ? '🐌 ' : '⏱️ '}</span>
+          <span>
+            {longestLoafDuration === 0 ? '✨ ' : longestLoafDuration > THRESHOLDS.LOAF_DURATION_DANGER ? '🐌 ' : '⏱️ '}
+          </span>
           <span>{longestLoafDuration}ms</span>
         </StatusBadge>
       </Metric>
@@ -1349,7 +1369,9 @@ const MemoryAndRenderingSection = React.memo(function MemoryAndRenderingSection(
 }: MemoryAndRenderingSectionProps) {
   const gcStatus = getStatus(gcPressure, 0, THRESHOLDS.GC_PRESSURE_WARNING)
   const layerStatus =
-    layerPromotionCandidates === null ? 'neutral' : getStatus(layerPromotionCandidates, 0, THRESHOLDS.LAYERS_WARNING)
+    layerPromotionCandidates === null
+      ? 'neutral'
+      : getStatus(layerPromotionCandidates, THRESHOLDS.LAYERS_WARNING, THRESHOLDS.LAYERS_DANGER)
   const slowestScriptResource = scriptResources[0]
   const scriptResourceDetail = slowestScriptResource ? (
     <>
