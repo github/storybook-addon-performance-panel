@@ -29,6 +29,15 @@ import {PERF_EVENTS} from './core/performance-types'
  */
 export const PERFORMANCE_REPORT_ENDPOINT = '/__performance-panel/report'
 
+/**
+ * Header that must be sent as `X-Performance-Panel-Reset: 1` alongside `?reset=1`.
+ * It is not CORS-safelisted, so browsers must preflight (which the dev server never approves),
+ * blocking cross-origin pages from resetting metrics even when `Sec-Fetch-Site` is absent.
+ *
+ * @experimental
+ */
+export const PERFORMANCE_REPORT_RESET_HEADER = 'X-Performance-Panel-Reset'
+
 const DEFAULT_TIMEOUT_MS = 2_000
 const MIN_TIMEOUT_MS = 100
 const MAX_TIMEOUT_MS = 10_000
@@ -107,6 +116,17 @@ function isDisallowedFetchSite(headers: ServerRequestLike['headers']): boolean {
   return false
 }
 
+function hasResetHeader(headers: ServerRequestLike['headers']): boolean {
+  if (!headers) return false
+  const expectedName = PERFORMANCE_REPORT_RESET_HEADER.toLowerCase()
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() !== expectedName) continue
+    const entries = Array.isArray(value) ? value : typeof value === 'string' ? [value] : []
+    if (entries.some(entry => entry.trim() === '1')) return true
+  }
+  return false
+}
+
 function isPerformanceReport(value: unknown): value is PerformanceReport {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as Record<string, unknown>
@@ -156,6 +176,21 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
       return
     }
 
+    const parsedUrl = new URL(req.url ?? PERFORMANCE_REPORT_ENDPOINT, 'http://localhost')
+    const resetParam = parsedUrl.searchParams.get('reset')
+    const reset = resetParam === '1' || resetParam === 'true'
+
+    if (reset && !hasResetHeader(req.headers)) {
+      res.statusCode = 403
+      res.end(
+        JSON.stringify({
+          error: `Resetting collection requires the "${PERFORMANCE_REPORT_RESET_HEADER}: 1" request header`,
+          reason: 'reset-header-required',
+        }),
+      )
+      return
+    }
+
     const channel = getChannel()
     if (!channel) {
       res.statusCode = 503
@@ -171,7 +206,6 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
 
     inFlightCount += 1
 
-    const parsedUrl = new URL(req.url ?? PERFORMANCE_REPORT_ENDPOINT, 'http://localhost')
     const timeoutMs = parseClampedInt(
       parsedUrl.searchParams.get('timeout'),
       DEFAULT_TIMEOUT_MS,
@@ -184,8 +218,6 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
       MIN_COLLECT_MS,
       MAX_COLLECT_MS,
     )
-    const resetParam = parsedUrl.searchParams.get('reset')
-    const reset = resetParam === '1' || resetParam === 'true'
     const rawStoryId = parsedUrl.searchParams.get('storyId')?.trim()
     const storyId = rawStoryId !== undefined && rawStoryId.length > 0 ? rawStoryId : undefined
     const detail: PerformanceReportDetail = parsedUrl.searchParams.get('detail') === 'summary' ? 'summary' : 'full'
@@ -223,6 +255,9 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
       }
       unsubscribeChannel()
       unsubscribeResponse()
+      // Previews may still hold collection timers and leases (timeout, or another tab answered first).
+      // A no-op in previews when the request already completed.
+      channel.emit(PERF_EVENTS.CANCEL_REPORT, {requestId})
     }
 
     const finish = (statusCode: number, body: unknown) => {
@@ -299,7 +334,6 @@ export function createReportMiddleware(getChannel: () => ServerChannelLike | nul
     const handleClose = () => {
       if (settled) return
       settled = true
-      channel.emit(PERF_EVENTS.CANCEL_REPORT, {requestId})
       cleanup()
     }
 

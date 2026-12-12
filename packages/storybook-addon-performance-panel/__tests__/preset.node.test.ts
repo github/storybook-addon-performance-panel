@@ -11,6 +11,7 @@ import {
   experimental_serverChannel,
   managerEntries,
   PERFORMANCE_REPORT_ENDPOINT,
+  PERFORMANCE_REPORT_RESET_HEADER,
   type ServerAppLike,
   type ServerChannelLike,
   type ServerRequestLike,
@@ -277,12 +278,17 @@ describe('preset', () => {
       expect(res.json()).toEqual(report)
     })
 
-    it('forwards storyId and reset query params on REQUEST_REPORT', () => {
+    it('forwards storyId and reset query params on REQUEST_REPORT when the reset header is present', () => {
       const channel = new FakeServerChannel()
       const handler = createReportMiddleware(() => channel)
 
       const res1 = createFakeResponse()
-      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?storyId=%20button--primary%20&reset=1`), res1)
+      handler(
+        new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?storyId=%20button--primary%20&reset=1`, {
+          [PERFORMANCE_REPORT_RESET_HEADER]: '1',
+        }),
+        res1,
+      )
       expect(getLastReportRequest(channel)).toMatchObject({
         collectMs: 0,
         reset: true,
@@ -296,7 +302,10 @@ describe('preset', () => {
       expect(res1.statusCode).toBe(200)
 
       const res2 = createFakeResponse()
-      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?reset=true&storyId=   `), res2)
+      handler(
+        new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?reset=true&storyId=   `, {'x-performance-panel-reset': '1'}),
+        res2,
+      )
       expect(getLastReportRequest(channel)).toMatchObject({
         collectMs: 0,
         reset: true,
@@ -307,6 +316,59 @@ describe('preset', () => {
         report: {version: 2},
       })
       expect(res2.statusCode).toBe(200)
+    })
+
+    it('rejects reset requests without the reset header with 403 and does not emit REQUEST_REPORT', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+
+      for (const [url, headers] of [
+        [`${PERFORMANCE_REPORT_ENDPOINT}?reset=1`, undefined],
+        [`${PERFORMANCE_REPORT_ENDPOINT}?reset=true`, {'sec-fetch-site': 'none'}],
+        [`${PERFORMANCE_REPORT_ENDPOINT}?reset=1`, {'x-performance-panel-reset': '0'}],
+        [`${PERFORMANCE_REPORT_ENDPOINT}?reset=1`, {'x-performance-panel-reset': undefined}],
+      ] as const) {
+        const res = createFakeResponse()
+
+        handler(new FakeRequest(url, headers), res)
+
+        expect(res.statusCode).toBe(403)
+        expect(res.headers['cache-control']).toBe('no-store')
+        expect(res.headers['content-type']).toContain('application/json')
+        expect(res.json()).toEqual({error: expect.any(String) as unknown, reason: 'reset-header-required'})
+      }
+
+      expect(channel.emitted).toEqual([])
+      expect(channel.listenerCount(PERF_EVENTS.REPORT_RESPONSE)).toBe(0)
+    })
+
+    it('accepts the reset header in any case and does not require it for non-reset requests', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+
+      for (const headers of [
+        {'X-Performance-Panel-Reset': '1'},
+        {'x-performance-panel-reset': '1'},
+        {'X-PERFORMANCE-PANEL-RESET': ['1']},
+      ]) {
+        const res = createFakeResponse()
+        handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?reset=1`, headers), res)
+        expect(getLastReportRequest(channel).reset).toBe(true)
+        channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+          requestId: getLastReportRequest(channel).requestId,
+          report: {version: 2},
+        })
+        expect(res.statusCode).toBe(200)
+      }
+
+      const res = createFakeResponse()
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?reset=0`), res)
+      expect(getLastReportRequest(channel).reset).toBe(false)
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {
+        requestId: getLastReportRequest(channel).requestId,
+        report: {version: 2},
+      })
+      expect(res.statusCode).toBe(200)
     })
 
     it('defers untargeted story-changed so a second active tab can still win 200, and falls back to 409 after grace window', () => {
@@ -814,6 +876,46 @@ describe('preset', () => {
         eventName: 'storybook-addon-performance-panel/cancel-report',
         args: [{requestId}],
       })
+    })
+
+    it('emits CANCEL_REPORT when the request times out so previews release pending collections', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+      const res = createFakeResponse()
+
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500&timeout=500`), res)
+      const {requestId} = getLastReportRequest(channel)
+      expect(channel.emitted.filter(e => e.eventName === PERF_EVENTS.CANCEL_REPORT)).toHaveLength(0)
+
+      vi.advanceTimersByTime(1_000)
+
+      expect(res.statusCode).toBe(503)
+      expect(channel.emitted.filter(e => e.eventName === PERF_EVENTS.CANCEL_REPORT)).toEqual([
+        {eventName: PERF_EVENTS.CANCEL_REPORT, args: [{requestId}]},
+      ])
+
+      // A later client close must not cancel a second time
+      res.emit('close')
+      expect(channel.emitted.filter(e => e.eventName === PERF_EVENTS.CANCEL_REPORT)).toHaveLength(1)
+    })
+
+    it('emits CANCEL_REPORT once when the first successful response finishes the request', () => {
+      const channel = new FakeServerChannel()
+      const handler = createReportMiddleware(() => channel)
+      const res = createFakeResponse()
+
+      handler(new FakeRequest(`${PERFORMANCE_REPORT_ENDPOINT}?collectMs=500`), res)
+      const {requestId} = getLastReportRequest(channel)
+
+      const report = {version: 2, storyId: 'button--primary', status: 'passed', findings: []}
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report})
+      channel.emit(PERF_EVENTS.REPORT_RESPONSE, {requestId, report})
+      vi.advanceTimersByTime(10_000)
+
+      expect(res.statusCode).toBe(200)
+      expect(channel.emitted.filter(e => e.eventName === PERF_EVENTS.CANCEL_REPORT)).toEqual([
+        {eventName: PERF_EVENTS.CANCEL_REPORT, args: [{requestId}]},
+      ])
     })
 
     it('rejects Sec-Fetch-Site: same-site requests with 403 without emitting REQUEST_REPORT', () => {

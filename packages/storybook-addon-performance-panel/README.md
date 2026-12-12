@@ -122,21 +122,24 @@ The preview iframe exposes `window.__STORYBOOK_PERFORMANCE__` with:
 
 ```
 GET /__performance-panel/report
-GET /__performance-panel/report?collectMs=1000&timeout=5000&reset=1&storyId=components-button--primary&detail=summary
+GET /__performance-panel/report?collectMs=1000&timeout=5000&storyId=components-button--primary&detail=summary
+GET /__performance-panel/report?reset=1   # requires the X-Performance-Panel-Reset: 1 header
 ```
+
+For example: `curl -H 'X-Performance-Panel-Reset: 1' 'http://localhost:6006/__performance-panel/report?reset=1'`.
 
 Query parameters:
 
 - `collectMs` (`0..5000`, default `0`): collect metrics for a measurement window before evaluating the report
 - `timeout` (`100..10000`, default `2000`): maximum wait time in addition to `collectMs`
-- `reset` (`1` or `true`): reset accumulated metrics before collecting/evaluating
+- `reset` (`1` or `true`): reset accumulated metrics before collecting/evaluating; requires the `X-Performance-Panel-Reset: 1` request header (any header-name case)
 - `storyId`: target a specific open preview tab matching the given story ID
 - `detail` (`full` | `summary`, default `full`): pass `summary` to omit bulky attribution arrays and `commitLagHistory`
 
 HTTP status codes:
 
 - `200`: evaluated v2 `PerformanceReport` or `PerformanceReportSummary` JSON (check `status` for `'passed' | 'warning' | 'failed' | 'insufficient-data'`)
-- `403`: cross-site or same-site browser request blocked (`Sec-Fetch-Site: cross-site` or `same-site`; `same-origin`, `none`, and headerless CLI/MCP clients are allowed)
+- `403`: cross-site or same-site browser request blocked (`Sec-Fetch-Site: cross-site` or `same-site`; `same-origin`, `none`, and headerless CLI/MCP clients are allowed), or `reset` was requested without the `X-Performance-Panel-Reset: 1` header (`reason: 'reset-header-required'`; the custom header forces browsers to preflight, so web pages cannot reset metrics even when the browser omits `Sec-Fetch-Site`)
 - `404`: no monitored story is currently active in preview, or the requested `?storyId=` is not active in preview (`reason: 'story-mismatch'`)
 - `409`: the story changed (`reason: 'story-changed'`) or collection was reset (`reason: 'collection-reset'`) while collecting a windowed report
 - `429`: too many concurrent report requests are already in flight
