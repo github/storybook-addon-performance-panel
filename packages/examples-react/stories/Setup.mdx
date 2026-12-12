@@ -150,7 +150,7 @@ Programmatic `{ budgets }` options shallow-merge over story `parameters.performa
 
 - **`beforeEach` reset**: automatically resets stale metrics between distinct test reruns of the same story without resetting on ordinary component rerenders.
 - **`afterEach` reporting**: when headless collection or `parameters: { performancePanel: { report: true } }` is enabled, the addon waits for 2 animation frames (plus optional `settleMs`) and attaches a structured v2 `PerformanceReport` via `context.reporting.addReport({ type: 'performance', version: 2, result, status })` (captured in `@storybook/addon-vitest` `task.meta.reports`).
-- **Measurement validity**: reports record real elapsed `measurement.windowMs` and return `status: 'insufficient-data'` when collectors were not running or zero frames were observed.
+- **Measurement validity**: reports record real elapsed `measurement.windowMs` and return `status: 'insufficient-data'` when collectors were not running, zero frames were observed, or a metric with an explicit budget could not be measured (unsupported browser API, no interactions or story container observed, or no React profiler data).
 - **Fail on error**: configure custom thresholds with `parameters.performancePanel.budgets` and set `failOnError: true` to throw on error-threshold findings in headless and Vitest test runs (without crashing interactive `storybook dev`) so CI and `@storybook/addon-mcp` `test-run` surface regressions.
 
 ### Browser bridge and dev-server HTTP JSON bridge

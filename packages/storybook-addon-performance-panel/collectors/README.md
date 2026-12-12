@@ -152,6 +152,7 @@ this.#firstInputObserver.observe({type: 'first-input', buffered: true})
 **File:** [main-thread-collector.ts](./main-thread-collector.ts)
 
 ### Metrics
+- `longTaskSupported` - Whether the Long Tasks API is supported
 - `longTasks` - Count of tasks >50ms
 - `longestTask` - Duration of longest observed task
 - `totalBlockingTime` - Sum of (duration - 50ms) for all long tasks
@@ -311,6 +312,7 @@ this.#observer.observe({type: 'element', buffered: true})
 **File:** [layout-shift-collector.ts](./layout-shift-collector.ts)
 
 ### Metrics
+- `layoutShiftSupported` - Whether the Layout Instability API is supported
 - `layoutShiftScore` - CLS score (maximum session window value per Core Web Vitals spec)
 - `layoutShiftCount` - Total number of shift events
 - `currentSessionScore` - Current session's CLS value (for real-time display)

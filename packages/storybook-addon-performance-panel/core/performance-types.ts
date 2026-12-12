@@ -489,6 +489,8 @@ export interface PerformanceMetrics {
   // ─────────────────────────────────────────────────────────────────────────
   // Main Thread Health
   // ─────────────────────────────────────────────────────────────────────────
+  /** Whether the Long Tasks API is supported (Chromium only) */
+  longTaskSupported: boolean
   /** Tasks exceeding 50ms (Long Tasks API count) */
   longTasks: number
   /** Duration of longest observed task (ms) */
@@ -529,6 +531,8 @@ export interface PerformanceMetrics {
   styleWrites: number
   /** Layout thrashing score (style writes near long frames) */
   thrashingScore: number
+  /** Whether the Layout Instability API is supported (Chromium only) */
+  layoutShiftSupported: boolean
   /** Cumulative Layout Shift score (max session window). Good: <0.1, Poor: >0.25 */
   layoutShiftScore: number
   /** Number of layout shift events */
@@ -661,6 +665,7 @@ export const PERFORMANCE_METRIC_METADATA = {
   fpsHistory: {provenance: 'derived', quality: 'medium', unit: 'frames-per-second'},
   frameTimeHistory: {provenance: 'derived', quality: 'medium', unit: 'milliseconds'},
   memoryHistory: {provenance: 'derived', quality: 'medium', unit: 'megabytes'},
+  longTaskSupported: {provenance: 'native', quality: 'high', unit: 'boolean'},
   longTasks: {provenance: 'native', quality: 'high', unit: 'count'},
   longestTask: {provenance: 'derived', quality: 'high', unit: 'milliseconds'},
   totalBlockingTime: {provenance: 'derived', quality: 'medium', unit: 'milliseconds'},
@@ -677,6 +682,7 @@ export const PERFORMANCE_METRIC_METADATA = {
   worstLoaf: {provenance: 'derived', quality: 'high', unit: 'structured'},
   styleWrites: {provenance: 'derived', quality: 'high', unit: 'count'},
   thrashingScore: {provenance: 'heuristic', quality: 'low', unit: 'count'},
+  layoutShiftSupported: {provenance: 'native', quality: 'high', unit: 'boolean'},
   layoutShiftScore: {provenance: 'derived', quality: 'high', unit: 'score'},
   layoutShiftCount: {provenance: 'native', quality: 'high', unit: 'count'},
   currentSessionCLS: {provenance: 'derived', quality: 'high', unit: 'score'},
@@ -742,6 +748,7 @@ export const DEFAULT_METRICS: PerformanceMetrics = {
   fpsHistory: [],
   frameTimeHistory: [],
   memoryHistory: [],
+  longTaskSupported: true, // Assume supported until told otherwise
   longTasks: 0,
   longestTask: 0,
   totalBlockingTime: 0,
@@ -760,6 +767,7 @@ export const DEFAULT_METRICS: PerformanceMetrics = {
   // Layout & Style
   styleWrites: 0,
   thrashingScore: 0,
+  layoutShiftSupported: true, // Assume supported until told otherwise
   layoutShiftScore: 0,
   layoutShiftCount: 0,
   currentSessionCLS: 0,

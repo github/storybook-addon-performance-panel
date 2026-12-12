@@ -1,11 +1,19 @@
 import {describe, expect, it} from 'vitest'
 
 import {evaluatePerformanceReport, formatPerformanceFindings, summarizePerformanceReport} from '../performance-report'
-import {DEFAULT_METRICS, type PerformanceMetrics, type ReactMetrics, THRESHOLDS} from '../performance-types'
+import {
+  DEFAULT_METRICS,
+  type PerformanceBudgets,
+  type PerformanceMetrics,
+  type ReactMetrics,
+  THRESHOLDS,
+} from '../performance-types'
 
+// interactionCount defaults to 1 so explicit INP budgets are measurable unless a test opts out.
 function makeMetrics(overrides: Partial<PerformanceMetrics> = {}): PerformanceMetrics {
   return {
     ...DEFAULT_METRICS,
+    interactionCount: 1,
     ...overrides,
   }
 }
@@ -747,7 +755,7 @@ describe('evaluatePerformanceReport', () => {
     expect(unsupportedLoaf.status).toBe('insufficient-data')
     expect(unsupportedLoaf.findings).toEqual([])
     expect(formatPerformanceFindings(unsupportedLoaf)).toBe(
-      'Performance data unavailable for story--budget-loaf-unsupported: a budgeted metric could not be measured in this browser.',
+      'Performance data unavailable for story--budget-loaf-unsupported: a budgeted metric could not be measured.',
     )
 
     const unsupportedLoafBlocking = evaluatePerformanceReport(
@@ -828,6 +836,183 @@ describe('evaluatePerformanceReport', () => {
       {budgets: {loafCount: 0, longTasks: 1}},
     )
     expect(failedAndUnmeasurable.status).toBe('failed')
+  })
+
+  // Every budgetable browser metric with an availability rule. Always-measurable metrics are covered below.
+  const BUDGET = 1_000_000
+  const unmeasurableBudgetCases: {
+    name: string
+    budgets: PerformanceBudgets
+    unmeasurable: Partial<PerformanceMetrics>
+  }[] = [
+    {name: 'inpMs without Event Timing', budgets: {inpMs: BUDGET}, unmeasurable: {eventTimingSupported: false}},
+    {name: 'inpMs without interactions', budgets: {inpMs: BUDGET}, unmeasurable: {interactionCount: 0}},
+    {
+      name: 'firstInputDelay without Event Timing',
+      budgets: {firstInputDelay: BUDGET},
+      unmeasurable: {eventTimingSupported: false},
+    },
+    {
+      name: 'firstInputDelay before any input',
+      budgets: {firstInputDelay: BUDGET},
+      unmeasurable: {firstInputDelay: null},
+    },
+    {name: 'longTasks without Long Tasks', budgets: {longTasks: BUDGET}, unmeasurable: {longTaskSupported: false}},
+    {
+      name: 'totalBlockingTime without Long Tasks',
+      budgets: {totalBlockingTime: BUDGET},
+      unmeasurable: {longTaskSupported: false},
+    },
+    {name: 'loafCount without LoAF', budgets: {loafCount: BUDGET}, unmeasurable: {loafSupported: false}},
+    {
+      name: 'totalLoafBlockingDuration without LoAF',
+      budgets: {totalLoafBlockingDuration: BUDGET},
+      unmeasurable: {loafSupported: false},
+    },
+    {
+      name: 'layoutShiftScore without Layout Instability',
+      budgets: {layoutShiftScore: BUDGET},
+      unmeasurable: {layoutShiftSupported: false},
+    },
+    {
+      name: 'domMutationsPerSecond without an observed container',
+      budgets: {domMutationsPerSecond: BUDGET},
+      unmeasurable: {domElements: null},
+    },
+    {name: 'memoryDeltaMB without memory data', budgets: {memoryDeltaMB: BUDGET}, unmeasurable: {memoryDeltaMB: null}},
+    {
+      name: 'domElements without an observed container',
+      budgets: {domElements: BUDGET},
+      unmeasurable: {domElements: null},
+    },
+    {
+      name: 'layerPromotionCandidates before the initial scan',
+      budgets: {layerPromotionCandidates: BUDGET},
+      unmeasurable: {layerPromotionCandidates: null},
+    },
+  ]
+
+  // Every metric measurable: all capability flags on, an interaction observed, a container counted.
+  const measurableMetrics = {
+    fps: 60,
+    observedFrameIntervals: 10,
+    interactionCount: 3,
+    firstInputDelay: 5,
+    domElements: 10,
+    memoryDeltaMB: 1,
+    layerPromotionCandidates: 0,
+  } satisfies Partial<PerformanceMetrics>
+
+  it.each(unmeasurableBudgetCases)('reports insufficient-data for $name', ({budgets, unmeasurable}) => {
+    const report = evaluatePerformanceReport(
+      'story--unmeasurable-budget',
+      makeMetrics({...measurableMetrics, ...unmeasurable}),
+      {},
+      {budgets},
+    )
+    expect(report.status).toBe('insufficient-data')
+    expect(report.findings).toEqual([])
+  })
+
+  it.each(unmeasurableBudgetCases)('evaluates $name normally when it is measurable', ({budgets}) => {
+    const report = evaluatePerformanceReport('story--measurable-budget', makeMetrics(measurableMetrics), {}, {budgets})
+    expect(report.status).toBe('passed')
+  })
+
+  it.each(unmeasurableBudgetCases)('skips unbudgeted $name when it is unmeasurable', ({unmeasurable}) => {
+    const report = evaluatePerformanceReport(
+      'story--unbudgeted-unmeasurable',
+      makeMetrics({...measurableMetrics, ...unmeasurable}),
+      {},
+      {budgets: {maxFrameTime: BUDGET}},
+    )
+    expect(report.status).toBe('passed')
+  })
+
+  it('lets real errors and warnings win over unmeasurable budgets', () => {
+    const unsupportedEverything = {
+      ...measurableMetrics,
+      eventTimingSupported: false,
+      longTaskSupported: false,
+      layoutShiftSupported: false,
+      loafSupported: false,
+    }
+    const unmeasurableBudgets = {inpMs: BUDGET, longTasks: BUDGET, layoutShiftScore: BUDGET, loafCount: BUDGET}
+
+    const failed = evaluatePerformanceReport(
+      'story--unmeasurable-and-failed',
+      makeMetrics({...unsupportedEverything, fps: 20}),
+      {},
+      {budgets: {...unmeasurableBudgets, fps: 45}},
+    )
+    expect(failed.status).toBe('failed')
+
+    const warned = evaluatePerformanceReport(
+      'story--unmeasurable-and-warned',
+      makeMetrics({...unsupportedEverything, maxFrameTime: 90}),
+      {},
+      {budgets: {...unmeasurableBudgets, maxFrameTime: {warning: 80, error: 100}}},
+    )
+    expect(warned.status).toBe('warning')
+  })
+
+  it('treats frame-derived and resource-timing metrics as always measurable', () => {
+    const report = evaluatePerformanceReport(
+      'story--always-measurable',
+      makeMetrics({
+        ...measurableMetrics,
+        eventTimingSupported: false,
+        longTaskSupported: false,
+        layoutShiftSupported: false,
+        loafSupported: false,
+        interactionCount: 0,
+        firstInputDelay: null,
+        domElements: null,
+        memoryDeltaMB: null,
+        layerPromotionCandidates: null,
+      }),
+      {},
+      {budgets: {fps: 30, maxFrameTime: BUDGET, inferredDroppedFrames: BUDGET, scriptResourceLoadTime: BUDGET}},
+    )
+    expect(report.status).toBe('passed')
+  })
+
+  const reactBudgetCases: {name: string; budgets: PerformanceBudgets}[] = [
+    {name: 'reactPostMountMaxDuration', budgets: {reactPostMountMaxDuration: BUDGET}},
+    {name: 'reactRenderCount', budgets: {reactRenderCount: BUDGET}},
+    {name: 'slowReactUpdates', budgets: {slowReactUpdates: BUDGET}},
+    {name: 'maxCommitLag', budgets: {maxCommitLag: BUDGET}},
+  ]
+
+  it.each(reactBudgetCases)('reports insufficient-data for a $name budget without profiler data', ({budgets}) => {
+    const report = evaluatePerformanceReport(
+      'story--react-budget-no-profilers',
+      makeMetrics(measurableMetrics),
+      {},
+      {budgets},
+    )
+    expect(report.status).toBe('insufficient-data')
+    expect(report.findings).toEqual([])
+  })
+
+  it.each(reactBudgetCases)('evaluates a $name budget normally when a profiler reported', ({budgets}) => {
+    const report = evaluatePerformanceReport(
+      'story--react-budget-profiled',
+      makeMetrics(measurableMetrics),
+      {'Story(story--react-budget-profiled)': makeReactMetrics()},
+      {budgets},
+    )
+    expect(report.status).toBe('passed')
+  })
+
+  it('skips React checks without a React budget even when no profilers exist', () => {
+    const report = evaluatePerformanceReport(
+      'story--no-react-budget',
+      makeMetrics(measurableMetrics),
+      {},
+      {budgets: {maxFrameTime: BUDGET}},
+    )
+    expect(report.status).toBe('passed')
   })
 })
 

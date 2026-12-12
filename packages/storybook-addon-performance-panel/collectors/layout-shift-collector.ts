@@ -16,6 +16,8 @@ import {addBoundedAttribution, ATTRIBUTION_SOURCE_LIMIT, getElementSelector} fro
 import type {MetricCollector} from './types'
 
 export interface LayoutMetrics {
+  /** Whether the Layout Instability API is supported; unsupported browsers leave the score at zero */
+  layoutShiftSupported: boolean
   /** CLS score (maximum session window value per spec) */
   layoutShiftScore: number
   /** Total number of layout shift events (excluding user-initiated) */
@@ -83,6 +85,7 @@ export class LayoutShiftCollector implements MetricCollector<LayoutMetrics> {
   /** Entries before this timestamp belong to an earlier story or reset. */
   #epochMs = 0
   #hasStarted = false
+  #layoutShiftSupported = false
 
   #observer: PerformanceObserver | null = null
   #overheadTelemetry: OverheadTelemetry | undefined
@@ -90,6 +93,15 @@ export class LayoutShiftCollector implements MetricCollector<LayoutMetrics> {
   constructor(overheadTelemetry?: OverheadTelemetry) {
     this.#overheadTelemetry = overheadTelemetry
     this.#epochMs = typeof performance !== 'undefined' ? performance.now() : 0
+    this.#layoutShiftSupported = this.#checkSupport()
+  }
+
+  #checkSupport(): boolean {
+    try {
+      return PerformanceObserver.supportedEntryTypes.includes('layout-shift')
+    } catch {
+      return false
+    }
   }
 
   start(): void {
@@ -196,6 +208,7 @@ export class LayoutShiftCollector implements MetricCollector<LayoutMetrics> {
 
   getMetrics(): LayoutMetrics {
     return {
+      layoutShiftSupported: this.#layoutShiftSupported,
       layoutShiftScore: Math.round(this.#maxSessionScore * 10000) / 10000,
       layoutShiftCount: this.#layoutShiftCount,
       currentSessionScore: Math.round(this.#currentSessionScore * 10000) / 10000,

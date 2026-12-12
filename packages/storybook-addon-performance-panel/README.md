@@ -90,7 +90,7 @@ import {
 } from '@github-ui/storybook-addon-performance-panel/test'
 ```
 
-Use `enableHeadlessCollection()` / `disableHeadlessCollection()` to control background collection in automated runs, `getStoryMetrics()` to read the current `StoryMetricsSnapshot` (`{ storyId, metrics, profilers }`), `getStoryPerformanceReport({ budgets })` to produce a v2 `PerformanceReport` (where programmatic `{ budgets }` shallow-merges over story `parameters.performancePanel.budgets`), `evaluatePerformanceReport()` to evaluate findings against default or custom budgets, `summarizePerformanceReport()` to strip bulky attribution payloads for compact LLM/MCP output, and `formatPerformanceFindings()` to format findings for logs or assertions. Reports include `measurement` metadata (`collecting`, `observedFrames`, `windowMs`, `frameBudget`) and return `status: 'insufficient-data'` instead of a false `'passed'` when collectors were not running, zero frames were observed, or a metric with an explicit budget cannot be measured in the current browser (unsupported Event Timing, Long Animation Frames, or memory API, or no story container observed). Real warnings and errors still take precedence.
+Use `enableHeadlessCollection()` / `disableHeadlessCollection()` to control background collection in automated runs, `getStoryMetrics()` to read the current `StoryMetricsSnapshot` (`{ storyId, metrics, profilers }`), `getStoryPerformanceReport({ budgets })` to produce a v2 `PerformanceReport` (where programmatic `{ budgets }` shallow-merges over story `parameters.performancePanel.budgets`), `evaluatePerformanceReport()` to evaluate findings against default or custom budgets, `summarizePerformanceReport()` to strip bulky attribution payloads for compact LLM/MCP output, and `formatPerformanceFindings()` to format findings for logs or assertions. Reports include `measurement` metadata (`collecting`, `observedFrames`, `windowMs`, `frameBudget`) and return `status: 'insufficient-data'` instead of a false `'passed'` when collectors were not running, zero frames were observed, or a metric with an explicit budget could not be measured (unsupported browser API, no interactions or story container observed, or no React profiler data). Real warnings and errors still take precedence.
 
 ### Storybook 11 `afterEach` reporting and Vitest
 
@@ -161,7 +161,7 @@ HTTP status codes:
    - `scriptEvalTime` -> `scriptResourceLoadTime`
    - `compositorLayers` -> `layerPromotionCandidates`
    - Removed: `forcedReflowCount`, `eventListenerCount`, `observerCount`
-6. Remove checks on `MetricProvenance` `'unsupported'` and `MetricQuality` `'unavailable'`, which are no longer part of those types. Use the `*Supported` flags (such as `eventTimingSupported`) or `null` values to detect unsupported metrics.
+6. Remove checks on `MetricProvenance` `'unsupported'` and `MetricQuality` `'unavailable'`, which are no longer part of those types. Use the `*Supported` flags (`loafSupported`, `eventTimingSupported`, `elementTimingSupported`, `longTaskSupported`, `layoutShiftSupported`) or `null` values to detect unsupported metrics.
 
 ## Architecture
 

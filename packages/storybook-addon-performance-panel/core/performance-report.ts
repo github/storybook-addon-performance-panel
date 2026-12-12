@@ -131,14 +131,18 @@ interface MetricThresholdCheck<TKey extends PerformanceBudgetMetricKey> {
   higherIsBetter?: boolean
 }
 
-type NumericBrowserMetricKey = Extract<
-  {
-    [K in keyof PerformanceReportMetrics]: PerformanceReportMetrics[K] extends number | null ? K : never
-  }[keyof PerformanceReportMetrics],
-  PerformanceBudgetMetricKey
->
-
 type NumericReactMetricKey = Extract<keyof ReactMetrics, PerformanceBudgetMetricKey>
+
+/** Budgetable browser metrics; React keys that also appear on `PerformanceMetrics` are checked per profiler. */
+type NumericBrowserMetricKey = Exclude<
+  Extract<
+    {
+      [K in keyof PerformanceReportMetrics]: PerformanceReportMetrics[K] extends number | null ? K : never
+    }[keyof PerformanceReportMetrics],
+    PerformanceBudgetMetricKey
+  >,
+  NumericReactMetricKey
+>
 
 interface ReactMetricThresholdCheck extends MetricThresholdCheck<NumericReactMetricKey> {
   unit: MetricUnit
@@ -287,16 +291,31 @@ const BROWSER_METRIC_CHECKS: readonly MetricThresholdCheck<NumericBrowserMetricK
 type UnmeasurablePredicate = (metrics: PerformanceReportMetrics) => boolean
 
 /**
- * Metrics that can be structurally unmeasurable (unsupported API or no observed container).
- * An explicit budget on such a metric must not silently pass when it cannot be collected.
+ * Availability rule for every budgetable browser metric. An explicit budget on a metric whose predicate
+ * returns true must not silently pass, because the collector could not have observed a violation.
+ * `null` means the metric is always measurable once frames are observed. Typed as a full record so adding a
+ * budgetable metric forces an availability decision at compile time.
  */
-const UNMEASURABLE_METRIC_CHECKS: Partial<Record<NumericBrowserMetricKey, UnmeasurablePredicate>> = {
-  inpMs: metrics => !metrics.eventTimingSupported,
-  firstInputDelay: metrics => !metrics.eventTimingSupported,
+const UNMEASURABLE_METRIC_CHECKS: Record<NumericBrowserMetricKey, UnmeasurablePredicate | null> = {
+  // Derived from requestAnimationFrame intervals; no observed frames is already reported as insufficient data.
+  fps: null,
+  maxFrameTime: null,
+  inferredDroppedFrames: null,
+  // Event Timing is required, and INP is only defined once an interaction has been observed.
+  inpMs: metrics => !metrics.eventTimingSupported || metrics.interactionCount === 0,
+  firstInputDelay: metrics => !metrics.eventTimingSupported || metrics.firstInputDelay === null,
+  longTasks: metrics => !metrics.longTaskSupported,
+  totalBlockingTime: metrics => !metrics.longTaskSupported,
   loafCount: metrics => !metrics.loafSupported,
   totalLoafBlockingDuration: metrics => !metrics.loafSupported,
+  layoutShiftScore: metrics => !metrics.layoutShiftSupported,
+  // Mutation sampling only runs against an observed container; domElements stays null until one is counted.
+  domMutationsPerSecond: metrics => metrics.domElements === null,
   memoryDeltaMB: metrics => metrics.memoryDeltaMB === null,
   domElements: metrics => metrics.domElements === null,
+  // Resource Timing is universally available and zero scripts is a valid measurement.
+  scriptResourceLoadTime: null,
+  layerPromotionCandidates: metrics => metrics.layerPromotionCandidates === null,
 }
 
 const REACT_METRIC_CHECKS: readonly ReactMetricThresholdCheck[] = [
@@ -408,6 +427,12 @@ export function evaluatePerformanceReport(
     }
   }
 
+  // Without profiler data (universal entry or a non-profiling React build) React budgets are never evaluated.
+  const hasReactBudget = REACT_METRIC_CHECKS.some(check => budgets?.[check.metric] !== undefined)
+  if (hasReactBudget && Object.keys(profilers).length === 0) {
+    hasUnmeasurableBudget = true
+  }
+
   for (const [profilerId, reactMetrics] of Object.entries(profilers)) {
     for (const check of REACT_METRIC_CHECKS) {
       const value = reactMetrics[check.metric]
@@ -510,7 +535,7 @@ export function formatPerformanceFindings(report: PerformanceReport): string {
   if (report.status === 'insufficient-data') {
     const reason =
       report.measurement.collecting && report.measurement.observedFrames > 0
-        ? 'a budgeted metric could not be measured in this browser'
+        ? 'a budgeted metric could not be measured'
         : 'collectors were not running'
     return `Performance data unavailable for ${report.storyId}: ${reason}.`
   }

@@ -315,6 +315,7 @@ describe('CollectorManager', () => {
       expect(metrics).toHaveProperty('frameTimeHistory')
 
       // Long task metrics
+      expect(metrics).toHaveProperty('longTaskSupported')
       expect(metrics).toHaveProperty('longTasks')
       expect(metrics).toHaveProperty('longestTask')
       expect(metrics).toHaveProperty('totalBlockingTime')
@@ -326,6 +327,7 @@ describe('CollectorManager', () => {
       expect(metrics).toHaveProperty('loafsWithForcedStyleAndLayout')
 
       // Layout shift metrics
+      expect(metrics).toHaveProperty('layoutShiftSupported')
       expect(metrics).toHaveProperty('layoutShiftScore')
       expect(metrics).toHaveProperty('layoutShiftCount')
       expect(metrics).toHaveProperty('currentSessionCLS')

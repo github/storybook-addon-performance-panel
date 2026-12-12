@@ -37,6 +37,24 @@ describe('LayoutShiftCollector', () => {
     observerCallback = null
   })
 
+  it('reports layoutShiftSupported from the supported entry types', () => {
+    expect(collector.getMetrics().layoutShiftSupported).toBe(false)
+
+    vi.stubGlobal(
+      'PerformanceObserver',
+      class MockPerformanceObserver {
+        static supportedEntryTypes = ['layout-shift']
+        observe() {
+          /* empty */
+        }
+        disconnect() {
+          /* empty */
+        }
+      },
+    )
+    expect(new LayoutShiftCollector().getMetrics().layoutShiftSupported).toBe(true)
+  })
+
   it('ignores buffered shifts from before construction and captures mount-time shifts on first start', () => {
     let now = 1_000
     vi.spyOn(performance, 'now').mockImplementation(() => now)

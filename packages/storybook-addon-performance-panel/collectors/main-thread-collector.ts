@@ -7,6 +7,8 @@ import type {OverheadTelemetry} from '../core/overhead-telemetry'
 import type {MetricCollector} from './types'
 
 export interface MainThreadMetrics {
+  /** Whether the Long Tasks API is supported; unsupported browsers leave the counters at zero */
+  longTaskSupported: boolean
   longTasks: number
   longestTask: number
   totalBlockingTime: number
@@ -24,11 +26,21 @@ export class MainThreadCollector implements MetricCollector<MainThreadMetrics> {
   #longTasks = 0
   #longestTask = 0
   #totalBlockingTime = 0
+  #longTaskSupported = false
   #observer: PerformanceObserver | null = null
   #overheadTelemetry: OverheadTelemetry | undefined
 
   constructor(overheadTelemetry?: OverheadTelemetry) {
     this.#overheadTelemetry = overheadTelemetry
+    this.#longTaskSupported = this.#checkSupport()
+  }
+
+  #checkSupport(): boolean {
+    try {
+      return PerformanceObserver.supportedEntryTypes.includes('longtask')
+    } catch {
+      return false
+    }
   }
 
   start(): void {
@@ -69,6 +81,7 @@ export class MainThreadCollector implements MetricCollector<MainThreadMetrics> {
 
   getMetrics(): MainThreadMetrics {
     return {
+      longTaskSupported: this.#longTaskSupported,
       longTasks: this.#longTasks,
       longestTask: this.#longestTask,
       totalBlockingTime: this.#totalBlockingTime,

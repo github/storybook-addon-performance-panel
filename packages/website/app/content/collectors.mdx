@@ -93,7 +93,7 @@ Session window rules:
 - Session duration ≥ 5 seconds → start a new session
 - Otherwise → add to the current session
 
-CLS equals the maximum session window value (not the sum across all sessions), matching CrUX and Lighthouse methodology.
+CLS equals the maximum session window value (not the sum across all sessions), matching CrUX and Lighthouse methodology. The collector reports `layoutShiftSupported: false` when the browser does not support the `layout-shift` entry type.
 
 **Browser support:** Chrome 77+, Edge 79+. Not available in Firefox or Safari.
 
@@ -130,7 +130,7 @@ observer.observe({ type: 'longtask' })
 // TBT = sum of (duration - 50ms) for all long tasks
 ```
 
-The 50ms threshold follows the RAIL model and aligns with the Lighthouse TBT calculation.
+The 50ms threshold follows the RAIL model and aligns with the Lighthouse TBT calculation. The collector reports `longTaskSupported: false` when the browser does not support the `longtask` entry type.
 
 **Browser support:** Chrome 58+, Edge 79+. Not available in Firefox or Safari.
 
