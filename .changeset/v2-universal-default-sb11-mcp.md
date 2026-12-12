@@ -11,6 +11,7 @@ v2 makes the universal (framework-agnostic) entry the default, moves React Profi
 - **Renamed addon and panel IDs:** `ADDON_ID` changed to `'storybook-addon-performance-panel'` and `PANEL_ID` changed to `'storybook-addon-performance-panel/panel'`. Both constants are now exported from `.` and `./react`.
 - **Removed `./components` and `performanceStore`:** Deleted `PerformanceProvider`, `ProfiledComponent`, `ReactProfilerWrapper`, and `performanceStore`. Use the addon decorators (`withPerformanceMonitor` / `withReactProfiler`).
 - **Removed 11 deprecated/placeholder `PerformanceMetrics` fields:** Removed `forcedReflowCount`, `eventListenerCount`, `observerCount`, `droppedFrames`, `paintTime`, `maxPaintTime`, `paintCount`, `paintJitter`, `domMutationsPerFrame`, `scriptEvalTime`, and `compositorLayers`. Use the replacement fields (`loafsWithForcedStyleAndLayout`, `inferredDroppedFrames`, `pointerFrameInterval`, `maxPointerFrameInterval`, `initialPaintMilestones`, `domMutationsPerSecond`, `scriptResourceLoadTime`, `layerPromotionCandidates`). Added `avgInputDelay`, `avgProcessingTime`, and `avgPresentationDelay`.
+- **Narrowed metric contract types:** `MetricProvenance` no longer includes `'unsupported'` (now `'native' | 'derived' | 'heuristic'`) and `MetricQuality` no longer includes `'unavailable'` (now `'high' | 'medium' | 'low'`). Every metric in `PERFORMANCE_METRIC_METADATA` keeps a provenance and quality; unsupported APIs are signaled by the `*Supported` flags (such as `eventTimingSupported` and `loafSupported`) or `null` values. Remove comparisons and branches on the dropped values.
 
 ### New features (Experimental)
 
@@ -29,3 +30,4 @@ v2 makes the universal (framework-agnostic) entry the default, moves React Profi
 3. **Non-React projects:** Switch from `@github-ui/storybook-addon-performance-panel/universal` to `@github-ui/storybook-addon-performance-panel` (the `./universal` alias remains in v2 as a deprecated alias with no runtime warning).
 4. **Manager config:** If you reference `selectedPanel: 'primer-performance-monitor/panel'`, update it to `'storybook-addon-performance-panel/panel'` (or import `PANEL_ID`).
 5. **Custom metric consumers:** Replace removed `PerformanceMetrics` fields with their v2 counterparts and remove any imports from `./components`.
+6. **Metric contract types:** Remove any checks or branches on `MetricProvenance` `'unsupported'` or `MetricQuality` `'unavailable'`. Use the `*Supported` flags or `null` values to detect unsupported metrics.

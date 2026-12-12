@@ -158,6 +158,7 @@ HTTP status codes:
    - `scriptEvalTime` -> `scriptResourceLoadTime`
    - `compositorLayers` -> `layerPromotionCandidates`
    - Removed: `forcedReflowCount`, `eventListenerCount`, `observerCount`
+6. Remove checks on `MetricProvenance` `'unsupported'` and `MetricQuality` `'unavailable'`, which are no longer part of those types. Use the `*Supported` flags (such as `eventTimingSupported`) or `null` values to detect unsupported metrics.
 
 ## Architecture
 
