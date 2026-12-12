@@ -107,6 +107,39 @@ describe('LongAnimationFrameCollector', () => {
     scopedCollector.stop()
   })
 
+  it('excludes frames that began before an explicit reset but finished after it', () => {
+    let now = 1_000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+
+    const scopedCollector = new LongAnimationFrameCollector(undefined, {observerWindow: window, previewWindow: window})
+    now = 1_050
+    scopedCollector.start()
+
+    now = 2_000
+    scopedCollector.reset()
+
+    observerCallback?.(
+      {
+        getEntries: () => [
+          // Began before the reset and ended after it (1_950 + 100 = 2_050 > 2_000): excluded
+          {startTime: 1_950, duration: 100, blockingDuration: 50},
+          // Began at the reset epoch: captured
+          {startTime: 2_000, duration: 60, blockingDuration: 10},
+          // Began after the reset: captured
+          {startTime: 2_100, duration: 70, blockingDuration: 20},
+        ],
+      } as unknown as PerformanceObserverEntryList,
+      {} as PerformanceObserver,
+    )
+
+    expect(scopedCollector.getMetrics()).toMatchObject({
+      loafCount: 2,
+      longestLoafDuration: 70,
+      totalLoafBlockingDuration: 30,
+    })
+    scopedCollector.stop()
+  })
+
   it('disables buffering and advances epoch when restarted after stop', () => {
     let now = 1_000
     vi.spyOn(performance, 'now').mockImplementation(() => now)

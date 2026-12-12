@@ -152,6 +152,8 @@ export class LongAnimationFrameCollector implements MetricCollector<LongAnimatio
   #worstLoaf: LongAnimationFrameMetrics['worstLoaf'] = null
   /** Entries before this timestamp belong to an earlier story or reset. */
   #epochMs = 0
+  /** Set by reset(): a frame that began before an explicit reset must not leak its pre-reset work into the new report. */
+  #epochFromReset = false
   #hasStarted = false
 
   #observerWindow: LoAFObserverWindow | null
@@ -217,8 +219,12 @@ export class LongAnimationFrameCollector implements MetricCollector<LongAnimatio
   }
 
   #processEntry(entry: PerformanceLongAnimationFrameTiming): void {
-    // Check frame end time since a story's mount frame begins before the decorator constructs the collector.
-    if (entry.startTime + entry.duration <= this.#epochMs) return
+    // Before any reset, compare the frame end time since a story's mount frame begins before the decorator constructs
+    // the collector. After a reset, require the frame to start in the new epoch so pre-reset work is not counted.
+    const outsideEpoch = this.#epochFromReset
+      ? entry.startTime < this.#epochMs
+      : entry.startTime + entry.duration <= this.#epochMs
+    if (outsideEpoch) return
 
     const rawScripts = entry.scripts ?? []
     let scripts: readonly PerformanceScriptTiming[]
@@ -318,6 +324,7 @@ export class LongAnimationFrameCollector implements MetricCollector<LongAnimatio
     this.#lastLoaf = null
     this.#worstLoaf = null
     this.#epochMs = this.#now()
+    this.#epochFromReset = true
   }
 
   getMetrics(): LongAnimationFrameMetrics {
