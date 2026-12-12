@@ -165,4 +165,50 @@ describe('real Storybook 11 composeStory integration', () => {
       ]),
     )
   })
+
+  it('rejects Story.run() with no canvasElement and no #storybook-root (addon-vitest style) when a budget is exceeded', async () => {
+    // addon-vitest calls `composedStory.run(undefined)`; portable stories then render into a fresh,
+    // id-less div appended to body, so nothing with id `storybook-root` exists.
+    root?.remove()
+    root = null
+    expect(document.getElementById('storybook-root')).toBeNull()
+
+    const meta = {
+      title: 'Integration/NoRootBudgetExceededCard',
+      component: SampleCard,
+    } satisfies Meta<typeof SampleCard>
+
+    const story = {
+      args: {label: 'Exceeds DOM budget without #storybook-root'},
+      parameters: {
+        performancePanel: {
+          report: true,
+          failOnError: true,
+          budgets: {
+            domElements: 0,
+          },
+        },
+      },
+    } satisfies StoryObj<typeof meta>
+
+    const Story = composeStory(story, meta, reactPreviewAnnotations, 'NoRootBudgetExceeded')
+
+    await expect(Story.run()).rejects.toThrow(/Performance budget exceeded/)
+
+    const perfReports = Story.reporting.reports.filter(entry => entry.type === 'performance')
+    expect(perfReports).toHaveLength(1)
+    expect(perfReports[0]?.status).toBe('failed')
+
+    const result = perfReports[0]?.result as PerformanceReport
+    expect(result.metrics.domElements).toBeGreaterThan(0)
+    expect(result.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          metric: 'domElements',
+          status: 'error',
+          threshold: 0,
+        }),
+      ]),
+    )
+  })
 })

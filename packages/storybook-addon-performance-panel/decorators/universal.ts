@@ -8,7 +8,7 @@
  * Unlike the React-specific decorator, this version:
  * - Does NOT wrap the story output (returns it as-is)
  * - Does NOT use React.Profiler (React profiling metrics won't be collected)
- * - Observes the Storybook root element for DOM counting
+ * - Observes Storybook's canvas element (falling back to `#storybook-root`) for DOM counting
  * - Works with any framework renderer
  *
  * For React projects, use the `@github-ui/storybook-addon-performance-panel/react`
@@ -46,7 +46,19 @@ const MAX_SETTLE_MS = 5_000
 const RAF_SETTLE_FALLBACK_MS = 500
 
 /**
- * Wait for `#storybook-root` to appear in the DOM, then call `onFound`.
+ * Return Storybook's `canvasElement` when it is a usable container, else null.
+ * `document.body` is excluded because `play()` may default to it, and observing
+ * the whole body would count unrelated DOM.
+ */
+function getCanvasElement(canvasElement: unknown): HTMLElement | null {
+  if (typeof HTMLElement === 'undefined') return null
+  if (!(canvasElement instanceof HTMLElement) || canvasElement === document.body) return null
+  return canvasElement
+}
+
+/**
+ * Fallback when no usable `canvasElement` is provided: wait for
+ * `#storybook-root` to appear in the DOM, then call `onFound`.
  *
  * Uses a MutationObserver on `document.body` to catch async-mounting
  * frameworks (Vue, Svelte, Web Components) where the root element may
@@ -125,15 +137,23 @@ export const withPerformanceMonitor: DecoratorFunction = (storyFn, ctx): Rendere
   // The decorator runs on every render — creating a new core each time
   // would stop/restart metrics collection and lose all accumulated data.
   let core = getActiveCore()
+  let isNewCore = false
   if (core?.storyId !== ctx.id) {
+    isNewCore = true
     core = new PerformanceMonitorCore(ctx.id)
     setActiveCore(core)
     core.start()
+  }
 
-    // Observe story root once the framework has mounted into the DOM.
-    // Uses a MutationObserver to handle async-rendering frameworks
-    // (Vue, Svelte, Web Components) where #storybook-root may not be
-    // populated by the next animation frame.
+  // Prefer Storybook's canvasElement (set by portable stories / addon-vitest,
+  // where there is no #storybook-root). Observing on reuse lets a rerun with
+  // a new canvas switch containers.
+  const canvas = getCanvasElement(ctx.canvasElement)
+  if (canvas) {
+    core.observeContainer(canvas)
+  } else if (isNewCore) {
+    // Fall back to waiting for #storybook-root, using a MutationObserver to
+    // handle async-rendering frameworks (Vue, Svelte, Web Components).
     const createdCore = core
     waitForStorybookRoot(createdCore, root => {
       createdCore.observeContainer(root)
