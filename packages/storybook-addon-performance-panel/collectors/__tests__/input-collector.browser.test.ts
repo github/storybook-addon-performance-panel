@@ -388,6 +388,18 @@ describe('InputCollector', () => {
     scopedCollector.stop()
   })
 
+  it('counts native interactions that happened between construction and the first start', () => {
+    let nativeInteractionCount = 12
+    vi.spyOn(performance, 'interactionCount', 'get').mockImplementation(() => nativeInteractionCount)
+
+    const scopedCollector = new InputCollector()
+    nativeInteractionCount = 13
+    scopedCollector.start()
+
+    expect(scopedCollector.getMetrics().interactionCount).toBe(1)
+    scopedCollector.stop()
+  })
+
   it('does not include native interactions while collection is stopped', () => {
     let nativeInteractionCount = 20
     vi.spyOn(performance, 'interactionCount', 'get').mockImplementation(() => nativeInteractionCount)

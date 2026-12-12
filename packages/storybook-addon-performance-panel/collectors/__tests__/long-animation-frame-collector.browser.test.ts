@@ -170,7 +170,7 @@ describe('LongAnimationFrameCollector', () => {
         PerformanceObserver: TopPerformanceObserver as unknown as typeof PerformanceObserver,
         performance: {now: () => topNow},
       } satisfies LoAFObserverWindow
-      const previewWindow = {} as Window
+      const previewWindow = new EventTarget() as unknown as Window
       const managerWindow = {} as Window
 
       const iframeCollector = new LongAnimationFrameCollector(undefined, {
@@ -284,6 +284,39 @@ describe('LongAnimationFrameCollector', () => {
       })
 
       iframeCollector.stop()
+    })
+
+    it('disconnects the top-window observer when the preview page is hidden', () => {
+      let disconnectCount = 0
+
+      class TopPerformanceObserver {
+        static supportedEntryTypes = ['long-animation-frame']
+        observe() {
+          /* empty */
+        }
+        disconnect() {
+          disconnectCount++
+        }
+      }
+
+      const fakeTopWindow = {
+        PerformanceObserver: TopPerformanceObserver as unknown as typeof PerformanceObserver,
+        performance: {now: () => 0},
+      } satisfies LoAFObserverWindow
+      const previewWindow = new EventTarget() as unknown as Window
+
+      const iframeCollector = new LongAnimationFrameCollector(undefined, {
+        observerWindow: fakeTopWindow,
+        previewWindow,
+      })
+      iframeCollector.start()
+
+      previewWindow.dispatchEvent(new Event('pagehide'))
+      expect(disconnectCount).toBe(1)
+
+      // stop() after pagehide must stay idempotent and not double-disconnect
+      iframeCollector.stop()
+      expect(disconnectCount).toBe(1)
     })
 
     it('marks loafSupported false and no-ops start in cross-origin iframes', () => {

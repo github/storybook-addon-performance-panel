@@ -156,15 +156,19 @@ export class StyleMutationCollector implements MetricCollector<StyleMetrics> {
   }
 
   getMetrics(): StyleMetrics {
-    const hasPendingMutations = this.#observer !== null && this.#domMutationCount > 0
+    // Include elapsed idle time after the last sample, otherwise a mostly idle window overstates the rate.
+    const partialElapsedMs = performance.now() - this.#lastDomMutationSampleTime
+    const hasPartialSample =
+      this.#observer !== null &&
+      (this.#domMutationCount > 0 || (this.#domMutationFrames.length > 0 && partialElapsedMs > 0))
     return {
       styleWrites: this.#styleWrites,
       cssVarChanges: this.#cssVarChanges,
-      domMutationFrames: hasPendingMutations
+      domMutationFrames: hasPartialSample
         ? [...this.#domMutationFrames, this.#domMutationCount]
         : [...this.#domMutationFrames],
-      domMutationSampleDurationsMs: hasPendingMutations
-        ? [...this.#domMutationSampleDurationsMs, Math.max(1, performance.now() - this.#lastDomMutationSampleTime)]
+      domMutationSampleDurationsMs: hasPartialSample
+        ? [...this.#domMutationSampleDurationsMs, Math.max(1, partialElapsedMs)]
         : [...this.#domMutationSampleDurationsMs],
       thrashingScore: this.#thrashingScore,
     }

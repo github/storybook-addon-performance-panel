@@ -119,6 +119,32 @@ describe('StyleMutationCollector', () => {
         vi.restoreAllMocks()
       }
     })
+
+    it('includes idle time since the last sample in getMetrics() so it dilutes the mutation rate', async () => {
+      let mockNow = 10_000
+      vi.spyOn(performance, 'now').mockImplementation(() => mockNow)
+      vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']})
+
+      try {
+        collector.start()
+
+        container.appendChild(document.createElement('span'))
+        await flushMutations()
+
+        mockNow += DOM_MUTATION_SAMPLE_INTERVAL_MS
+        vi.advanceTimersByTime(DOM_MUTATION_SAMPLE_INTERVAL_MS)
+
+        // Idle for less than a full interval after the last sample
+        mockNow += 190
+
+        const metrics = collector.getMetrics()
+        expect(metrics.domMutationFrames).toEqual([1, 0])
+        expect(metrics.domMutationSampleDurationsMs).toEqual([DOM_MUTATION_SAMPLE_INTERVAL_MS, 190])
+      } finally {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+      }
+    })
   })
 
   describe('checkThrashing', () => {

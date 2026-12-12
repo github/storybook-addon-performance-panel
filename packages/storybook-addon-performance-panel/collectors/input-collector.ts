@@ -164,6 +164,9 @@ export class InputCollector implements MetricCollector<InputMetrics> {
     // Check if Event Timing API is supported
     this.#eventTimingSupported = this.#checkEventTimingSupport()
     this.#epochMs = typeof performance !== 'undefined' ? performance.now() : 0
+    // Anchor with the epoch so buffered interactions replayed on the first start() are also counted.
+    this.#nativeInteractionCountBaseline =
+      typeof performance !== 'undefined' ? this.#readNativeInteractionCount() : null
   }
 
   #checkEventTimingSupport(): boolean {
@@ -181,8 +184,8 @@ export class InputCollector implements MetricCollector<InputMetrics> {
     this.#hasStarted = true
     if (!isFirstStart) {
       this.#epochMs = typeof performance !== 'undefined' ? performance.now() : 0
+      this.#nativeInteractionCountBaseline = this.#readNativeInteractionCount()
     }
-    this.#nativeInteractionCountBaseline = this.#readNativeInteractionCount()
 
     // Always track pointermove for continuous input latency (hover responsiveness)
     window.addEventListener('pointermove', this.#boundHandlePointerMove)

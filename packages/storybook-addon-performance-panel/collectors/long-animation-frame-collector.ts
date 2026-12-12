@@ -157,6 +157,7 @@ export class LongAnimationFrameCollector implements MetricCollector<LongAnimatio
   #observerWindow: LoAFObserverWindow | null
   #previewWindow: Window | null
   #observer: PerformanceObserver | null = null
+  #pageHideTarget: Window | null = null
   #overheadTelemetry: OverheadTelemetry | undefined
 
   constructor(overheadTelemetry?: OverheadTelemetry, options?: LongAnimationFrameCollectorOptions) {
@@ -203,6 +204,12 @@ export class LongAnimationFrameCollector implements MetricCollector<LongAnimatio
         }
       })
       this.#observer.observe({type: 'long-animation-frame', buffered: isFirstStart})
+
+      // An observer on another window outlives a preview reload and would retain this collector and the old realm.
+      if (this.#previewWindow !== null && (this.#observerWindow as unknown) !== (this.#previewWindow as unknown)) {
+        this.#previewWindow.addEventListener('pagehide', this.#handlePreviewPageHide)
+        this.#pageHideTarget = this.#previewWindow
+      }
     } catch {
       this.#observer = null
       this.#loafSupported = false
@@ -288,8 +295,16 @@ export class LongAnimationFrameCollector implements MetricCollector<LongAnimatio
   }
 
   stop(): void {
+    this.#pageHideTarget?.removeEventListener('pagehide', this.#handlePreviewPageHide)
+    this.#pageHideTarget = null
     this.#observer?.disconnect()
     this.#observer = null
+  }
+
+  #handlePreviewPageHide = (event: PageTransitionEvent): void => {
+    // A persisted page may be restored from the back/forward cache, so keep observing.
+    if (event.persisted) return
+    this.stop()
   }
 
   reset(): void {
