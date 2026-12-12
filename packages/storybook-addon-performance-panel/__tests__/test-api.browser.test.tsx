@@ -30,10 +30,18 @@ const {disableHeadlessCollection, enableHeadlessCollection, getStoryMetrics, get
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
+const SUPPORTED_ENTRY_TYPES = new Set(
+  typeof PerformanceObserver !== 'undefined' && Array.isArray(PerformanceObserver.supportedEntryTypes)
+    ? PerformanceObserver.supportedEntryTypes
+    : [],
+)
+
 const NEUTRAL_FRAME_BUDGETS = {
   fps: 0,
   maxFrameTime: 10_000,
   inferredDroppedFrames: 10_000,
+  ...(SUPPORTED_ENTRY_TYPES.has('longtask') ? {longTasks: 10_000, totalBlockingTime: 10_000} : {}),
+  ...(SUPPORTED_ENTRY_TYPES.has('long-animation-frame') ? {loafCount: 10_000, totalLoafBlockingDuration: 10_000} : {}),
 }
 
 type DecoratorContext = Parameters<typeof withPerformanceMonitor>[1]
@@ -95,6 +103,7 @@ function waitForFrames(count = 3): Promise<void> {
 
 describe('v2 test API, headless collection, React profiler composition, and report RPC', () => {
   beforeEach(() => {
+    vi.stubGlobal('__STORYBOOK_PREVIEW__', {})
     vi.clearAllMocks()
     disableHeadlessCollection()
     previewCore.setActiveCore(null)
@@ -108,6 +117,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       core.stop()
       previewCore.setActiveCore(null)
     }
+    vi.unstubAllGlobals()
   })
 
   describe('default zero-overhead behavior', () => {
@@ -169,7 +179,10 @@ describe('v2 test API, headless collection, React profiler composition, and repo
         )
       }
 
-      const storyElement = withPerformanceMonitor(() => withReactProfiler(CounterStory, ctx), ctx) as React.ReactElement
+      const storyElement = withPerformanceMonitor(
+        () => withReactProfiler(() => <CounterStory />, ctx),
+        ctx,
+      ) as React.ReactElement
 
       const screen = await render(storyElement)
       await screen.getByRole('button', {name: 'Count: 0'}).click()
@@ -208,7 +221,10 @@ describe('v2 test API, headless collection, React profiler composition, and repo
         )
       }
 
-      const storyElement = withPerformanceMonitor(() => withReactProfiler(CounterStory, ctx), ctx) as React.ReactElement
+      const storyElement = withPerformanceMonitor(
+        () => withReactProfiler(() => <CounterStory />, ctx),
+        ctx,
+      ) as React.ReactElement
 
       const screen = await render(storyElement)
       await screen.getByRole('button', {name: 'Count: 0'}).click()
@@ -417,7 +433,43 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       expect(addReport).not.toHaveBeenCalled()
     })
 
-    it('throws a formatted error when failOnError is true and the evaluated status is failed', async () => {
+    it('does not throw for failOnError in interactive Storybook Preview when headless collection is off', async () => {
+      const addReport = vi.fn()
+      const storyId = 'after-each--fail-on-error-interactive'
+      const ctx = makeCtx({
+        id: storyId,
+        parameters: {performancePanel: {report: true, failOnError: true, budgets: NEUTRAL_FRAME_BUDGETS}},
+      })
+      withPerformanceMonitor(() => '<div />', ctx)
+
+      previewCore.getActiveCore()?.manager.reportRender({
+        profilerId: `Story(${storyId})`,
+        storyId,
+        phase: 'update',
+        actualDuration: 28,
+        baseDuration: 28,
+        startTime: 10,
+        commitTime: 38,
+      })
+
+      await expect(
+        afterEachPerformanceReport({
+          ...ctx,
+          reporting: {addReport},
+        } as unknown as AfterEachContext),
+      ).resolves.toBeUndefined()
+
+      expect(addReport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'performance',
+          version: 2,
+          status: 'failed',
+        }),
+      )
+    })
+
+    it('throws a formatted error when failOnError is true outside Storybook Preview and the evaluated status is failed', async () => {
+      vi.unstubAllGlobals()
       const addReport = vi.fn()
       const storyId = 'after-each--fail-on-error'
       const ctx = makeCtx({
@@ -437,15 +489,17 @@ describe('v2 test API, headless collection, React profiler composition, and repo
         commitTime: 38,
       })
 
-      const expectedReport = getStoryPerformanceReport()
-      expect(expectedReport?.status).toBe('failed')
+      expect(getStoryPerformanceReport()?.status).toBe('failed')
 
-      await expect(
-        afterEachPerformanceReport({
+      let thrown: unknown
+      try {
+        await afterEachPerformanceReport({
           ...ctx,
           reporting: {addReport},
-        } as unknown as AfterEachContext),
-      ).rejects.toThrow(expectedReport ? formatPerformanceFindings(expectedReport) : '')
+        } as unknown as AfterEachContext)
+      } catch (error) {
+        thrown = error
+      }
 
       expect(addReport).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -454,9 +508,14 @@ describe('v2 test API, headless collection, React profiler composition, and repo
           status: 'failed',
         }),
       )
+      const reported = (addReport.mock.calls[0]?.[0] as {result: Parameters<typeof formatPerformanceFindings>[0]})
+        .result
+      expect(thrown).toBeInstanceOf(Error)
+      expect((thrown as Error).message).toBe(formatPerformanceFindings(reported))
     })
 
     it('honors parameters.performancePanel.budgets in afterEachPerformanceReport and getStoryPerformanceReport()', async () => {
+      vi.unstubAllGlobals()
       // Tighter custom budget triggers failOnError on a value that passes default thresholds
       const strictAddReport = vi.fn()
       const strictStoryId = 'after-each--budget-strict'
@@ -501,12 +560,15 @@ describe('v2 test API, headless collection, React profiler composition, and repo
         ]),
       )
 
-      await expect(
-        afterEachPerformanceReport({
+      let strictThrown: unknown
+      try {
+        await afterEachPerformanceReport({
           ...strictCtx,
           reporting: {addReport: strictAddReport},
-        } as unknown as AfterEachContext),
-      ).rejects.toThrow(strictReport ? formatPerformanceFindings(strictReport) : '')
+        } as unknown as AfterEachContext)
+      } catch (error) {
+        strictThrown = error
+      }
 
       expect(strictAddReport).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -515,6 +577,11 @@ describe('v2 test API, headless collection, React profiler composition, and repo
           status: 'failed',
         }),
       )
+      const reportedStrict = (
+        strictAddReport.mock.calls[0]?.[0] as {result: Parameters<typeof formatPerformanceFindings>[0]}
+      ).result
+      expect(strictThrown).toBeInstanceOf(Error)
+      expect((strictThrown as Error).message).toBe(formatPerformanceFindings(reportedStrict))
 
       // Relaxed custom budget lets a value above the default error threshold pass without throwing
       const relaxedAddReport = vi.fn()
@@ -1025,8 +1092,9 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       expect(getReportResponses()).toEqual([{requestId: 'req-docs-decorator', report: null, reason: 'no-active-story'}])
     })
 
-    it('installPreviewReportListener registers REQUEST_REPORT before any story decorator runs', () => {
+    it('preview.beforeAll registers REQUEST_REPORT before any story decorator runs in Storybook Preview', () => {
       expect(previewCore.getActiveCore()).toBeNull()
+      expect(preview.beforeAll).toBe(previewCore.installPreviewReportListener)
       previewCore.installPreviewReportListener()
 
       const handleRequestReport = getLatestChannelHandler(PERF_EVENTS.REQUEST_REPORT)
@@ -1105,5 +1173,117 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       vi.advanceTimersByTime(500)
       expect(getReportResponses()).toEqual([])
     })
+  })
+})
+
+describe('headless / portable-story zero-cost opt-out', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    disableHeadlessCollection()
+    previewCore.setActiveCore(null)
+  })
+
+  afterEach(() => {
+    disableHeadlessCollection()
+    previewCore.getActiveCore()?.stop()
+    previewCore.setActiveCore(null)
+  })
+
+  it('skips core creation, channel listeners, and React profiler outside Storybook Preview when neither report nor headless collection is enabled', async () => {
+    expect(previewCore.isStorybookPreview()).toBe(false)
+
+    previewCore.installPreviewReportListener()
+    expect(mockChannel.on).not.toHaveBeenCalled()
+
+    function PlainStory() {
+      return <div data-testid="plain-story">Plain</div>
+    }
+
+    const ctx = makeCtx({id: 'headless-noop--default'})
+    const storyFn = () => <PlainStory />
+    const profilerResult = withReactProfiler(storyFn, ctx) as React.ReactElement
+    // Must invoke storyFn() directly without wrapping in <ReactProfilerBridge> or a <Story /> fiber
+    expect(profilerResult.type).toBe(PlainStory)
+
+    const screen = await render(
+      withPerformanceMonitor(() => withReactProfiler(storyFn, ctx), ctx) as React.ReactElement,
+    )
+
+    expect(screen.getByTestId('plain-story').element().textContent).toBe('Plain')
+    expect(previewCore.getActiveCore()).toBeNull()
+    expect(getStoryMetrics()).toBeNull()
+    expect(mockChannel.on).not.toHaveBeenCalled()
+    expect(mockChannel.emit).not.toHaveBeenCalled()
+  })
+
+  it('warns in afterEachPerformanceReport when enableHeadlessCollection() is called after render', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const ctx = makeCtx({id: 'headless-late-opt-in'})
+      withPerformanceMonitor(() => '<div />', ctx)
+      expect(previewCore.getActiveCore()).toBeNull()
+
+      enableHeadlessCollection()
+      await afterEachPerformanceReport({
+        ...ctx,
+        reporting: {addReport: vi.fn()},
+      } as unknown as AfterEachContext)
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('was not initialized before story'))
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('keeps disable: true and non-story viewMode zero-cost with no channel listeners outside Storybook Preview', () => {
+    withPerformanceMonitor(
+      () => '<div />',
+      makeCtx({id: 'headless-disabled', parameters: {performancePanel: {disable: true}}}),
+    )
+    expect(previewCore.getActiveCore()).toBeNull()
+    expect(mockChannel.on).not.toHaveBeenCalled()
+    expect(mockChannel.emit).not.toHaveBeenCalled()
+
+    withPerformanceMonitor(() => '<div />', makeCtx({id: 'headless-docs', viewMode: 'docs'}))
+    expect(previewCore.getActiveCore()).toBeNull()
+    expect(mockChannel.on).not.toHaveBeenCalled()
+    expect(mockChannel.emit).not.toHaveBeenCalled()
+  })
+
+  it('clears a stale active core when transitioning from an opted-in story to a non-opted-in story', () => {
+    withPerformanceMonitor(
+      () => '<div />',
+      makeCtx({id: 'headless-opted-in', parameters: {performancePanel: {report: true}}}),
+    )
+    expect(previewCore.getActiveCore()?.storyId).toBe('headless-opted-in')
+
+    mockChannel.on.mockClear()
+    mockChannel.emit.mockClear()
+
+    withPerformanceMonitor(() => '<div />', makeCtx({id: 'headless-opted-out'}))
+
+    expect(previewCore.getActiveCore()).toBeNull()
+    expect(mockChannel.on).not.toHaveBeenCalled()
+    expect(mockChannel.emit).not.toHaveBeenCalled()
+  })
+
+  it('monitors and profiles opted-in stories outside Storybook Preview without attaching preview channel listeners or emitting channel events', async () => {
+    function OptedInStory() {
+      return <div data-testid="opted-in-story">Opted in</div>
+    }
+
+    const ctx = makeCtx({
+      id: 'headless-report--story',
+      parameters: {performancePanel: {report: true}},
+    })
+    await render(
+      withPerformanceMonitor(() => withReactProfiler(() => <OptedInStory />, ctx), ctx) as React.ReactElement,
+    )
+
+    const metrics = getStoryMetrics()
+    expect(metrics?.storyId).toBe('headless-report--story')
+    expect(metrics?.profilers['Story(headless-report--story)']?.reactMountCount).toBe(1)
+    expect(mockChannel.on).not.toHaveBeenCalled()
+    expect(mockChannel.emit).not.toHaveBeenCalled()
   })
 })

@@ -899,6 +899,15 @@ export interface PerformancePanelParameters {
   budgets?: PerformanceBudgets
 }
 
+/**
+ * Storybook CSF Next (`definePreviewAddon`) type augmentation for `parameters.performancePanel`.
+ */
+export interface PerformancePanelTypes {
+  parameters: {
+    performancePanel?: PerformancePanelParameters
+  }
+}
+
 /** Status variant for color-coded display */
 export type StatusVariant = 'success' | 'warning' | 'error' | 'neutral'
 

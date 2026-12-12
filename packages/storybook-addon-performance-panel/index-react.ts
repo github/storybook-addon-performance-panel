@@ -17,9 +17,10 @@
  */
 import {definePreviewAddon} from 'storybook/internal/csf'
 
+import type {PerformancePanelTypes} from './core/performance-types'
 import addonAnnotations from './preview-react'
 
-const start = () => definePreviewAddon(addonAnnotations)
+const start = () => definePreviewAddon<PerformancePanelTypes>(addonAnnotations)
 export default start
 
 export {withReactProfiler} from './decorators/react'

@@ -18,7 +18,8 @@
 import type {Decorator} from '@storybook/react'
 import {memo, Profiler, useCallback} from 'react'
 
-import {getActiveCore} from '../core/preview-core'
+import type {PerformancePanelParameters} from '../core/performance-types'
+import {getActiveCore, shouldSkipPreviewMonitoring} from '../core/preview-core'
 
 // ============================================================================
 // React Profiler Bridge
@@ -78,14 +79,15 @@ const ReactProfilerBridge = memo(function ReactProfilerBridge({
  * It layers on top of the universal decorator to add React-specific metrics.
  */
 export const withReactProfiler: Decorator = (Story, ctx) => {
-  const params = ctx.parameters.performancePanel as {disable?: boolean} | undefined
-  if (params?.disable) {
-    return <Story />
+  const viewMode: string | undefined = ctx.viewMode
+  const params = ctx.parameters.performancePanel as PerformancePanelParameters | undefined
+
+  // Invoke Story() directly rather than rendering <Story /> so inner decorators
+  // execute once during Storybook's decoration pass instead of becoming a React
+  // component fiber that re-runs on React re-renders or error-boundary retries.
+  if ((viewMode && viewMode !== 'story') || params?.disable || shouldSkipPreviewMonitoring(params)) {
+    return Story()
   }
 
-  return (
-    <ReactProfilerBridge storyId={ctx.id}>
-      <Story />
-    </ReactProfilerBridge>
-  )
+  return <ReactProfilerBridge storyId={ctx.id}>{Story()}</ReactProfilerBridge>
 }

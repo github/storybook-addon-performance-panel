@@ -28,16 +28,15 @@ import {
   ensureReportChannelListener,
   getActiveCore,
   isHeadlessCollectionEnabled,
+  isStorybookPreview,
   PerformanceMonitorCore,
   setActiveCore,
+  shouldSkipPreviewMonitoring,
 } from '../core/preview-core'
 
 // ============================================================================
 // Root Element Discovery
 // ============================================================================
-
-/** Maximum time (ms) to wait for #storybook-root to appear in the DOM. */
-const ROOT_DISCOVERY_TIMEOUT_MS = 5_000
 
 /** Maximum settle wait (ms) for `afterEachPerformanceReport`. */
 const MAX_SETTLE_MS = 5_000
@@ -54,44 +53,6 @@ function getCanvasElement(canvasElement: unknown): HTMLElement | null {
   if (typeof HTMLElement === 'undefined') return null
   if (!(canvasElement instanceof HTMLElement) || canvasElement === document.body) return null
   return canvasElement
-}
-
-/**
- * Fallback when no usable `canvasElement` is provided: wait for
- * `#storybook-root` to appear in the DOM, then call `onFound`.
- *
- * Uses a MutationObserver on `document.body` to catch async-mounting
- * frameworks (Vue, Svelte, Web Components) where the root element may
- * not exist by the next animation frame.
- */
-function waitForStorybookRoot(core: PerformanceMonitorCore, onFound: (root: HTMLElement) => void): void {
-  // Fast path — already in the DOM
-  const existing = document.getElementById('storybook-root')
-  if (existing) {
-    onFound(existing)
-    return
-  }
-
-  const observer = new MutationObserver(() => {
-    // Guard: if a different story started while we were waiting, bail out
-    if (getActiveCore() !== core) {
-      observer.disconnect()
-      return
-    }
-
-    const root = document.getElementById('storybook-root')
-    if (root) {
-      observer.disconnect()
-      onFound(root)
-    }
-  })
-
-  observer.observe(document.body, {childList: true, subtree: true})
-
-  // Safety timeout — don't leak the observer indefinitely
-  setTimeout(() => {
-    observer.disconnect()
-  }, ROOT_DISCOVERY_TIMEOUT_MS)
 }
 
 // ============================================================================
@@ -121,7 +82,9 @@ function waitForStorybookRoot(core: PerformanceMonitorCore, onFound: (root: HTML
 export const withPerformanceMonitor: DecoratorFunction = (storyFn, ctx): Renderer['storyResult'] => {
   const viewMode: string | undefined = ctx.viewMode
   if (viewMode && viewMode !== 'story') {
-    ensureReportChannelListener()
+    if (isStorybookPreview()) {
+      ensureReportChannelListener()
+    }
     setActiveCore(null)
     return storyFn()
   }
@@ -129,7 +92,14 @@ export const withPerformanceMonitor: DecoratorFunction = (storyFn, ctx): Rendere
   const params = ctx.parameters.performancePanel as PerformancePanelParameters | undefined
   if (params?.disable) {
     setActiveCore(null)
-    ensureReportChannelListener()
+    if (isStorybookPreview()) {
+      ensureReportChannelListener()
+    }
+    return storyFn()
+  }
+
+  if (shouldSkipPreviewMonitoring(params)) {
+    setActiveCore(null)
     return storyFn()
   }
 
@@ -152,12 +122,8 @@ export const withPerformanceMonitor: DecoratorFunction = (storyFn, ctx): Rendere
   if (canvas) {
     core.observeContainer(canvas)
   } else if (isNewCore) {
-    // Fall back to waiting for #storybook-root, using a MutationObserver to
-    // handle async-rendering frameworks (Vue, Svelte, Web Components).
-    const createdCore = core
-    waitForStorybookRoot(createdCore, root => {
-      createdCore.observeContainer(root)
-    })
+    // Fall back to discovering #storybook-root once collection actually starts.
+    core.enableRootDiscovery()
   }
 
   core.setBudgets(params?.budgets)
@@ -215,10 +181,6 @@ function waitForAnimationFrames(minFrames: number, isReady: () => boolean): Prom
   })
 }
 
-function isTestRunnerContext(): boolean {
-  return isHeadlessCollectionEnabled() || '__vitest_worker__' in globalThis || '__vitest_browser_runner__' in globalThis
-}
-
 /**
  * Storybook `beforeEach` hook that clears the active core before rerunning
  * the same story in headless/report mode so stale metrics do not leak across
@@ -246,11 +208,21 @@ export function beforeEachPerformanceReport(context: StoryContext): void {
  * @experimental
  */
 export async function afterEachPerformanceReport(context: StoryContext): Promise<void> {
+  const viewMode: string | undefined = context.viewMode
+  if (viewMode && viewMode !== 'story') return
+
   const params = context.parameters.performancePanel as PerformancePanelParameters | undefined
   if (params?.disable) return
   if (!isHeadlessCollectionEnabled() && !params?.report) return
 
-  if (getActiveCore()?.storyId !== context.id) return
+  if (getActiveCore()?.storyId !== context.id) {
+    if (!isStorybookPreview() && isHeadlessCollectionEnabled() && !params?.report) {
+      console.warn(
+        `[performance-panel] Performance monitoring was not initialized before story "${context.id}" rendered. Call enableHeadlessCollection() before render (e.g. in beforeEach or test setup), ensure withPerformanceMonitor is applied, or set parameters.performancePanel.report = true.`,
+      )
+    }
+    return
+  }
 
   const rawSettleMs = typeof params?.settleMs === 'number' && Number.isFinite(params.settleMs) ? params.settleMs : 0
   const settleMs = Math.max(0, Math.min(MAX_SETTLE_MS, rawSettleMs))
@@ -285,7 +257,7 @@ export async function afterEachPerformanceReport(context: StoryContext): Promise
     })
   }
 
-  if (params?.failOnError && report.status === 'failed' && isTestRunnerContext()) {
+  if (params?.failOnError && report.status === 'failed' && (!isStorybookPreview() || isHeadlessCollectionEnabled())) {
     throw new Error(formatPerformanceFindings(report))
   }
 }

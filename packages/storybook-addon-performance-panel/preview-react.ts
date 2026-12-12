@@ -22,10 +22,9 @@ import {afterEachPerformanceReport, beforeEachPerformanceReport, withPerformance
 
 const preview: ProjectAnnotations<Renderer> = {
   decorators: [withPerformanceMonitor, withReactProfiler],
+  beforeAll: installPreviewReportListener,
   beforeEach: [beforeEachPerformanceReport],
   afterEach: [afterEachPerformanceReport],
 }
-
-installPreviewReportListener()
 
 export default preview
