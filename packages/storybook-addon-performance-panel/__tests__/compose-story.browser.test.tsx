@@ -1,4 +1,11 @@
-import {composeStory, type Meta, type ReactRenderer, setProjectAnnotations, type StoryObj} from '@storybook/react'
+import {
+  composeStory,
+  type Decorator,
+  type Meta,
+  type ReactRenderer,
+  setProjectAnnotations,
+  type StoryObj,
+} from '@storybook/react'
 import type {ProjectAnnotations} from 'storybook/internal/types'
 import {installNoopChannel} from 'storybook/preview-api'
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest'
@@ -246,5 +253,53 @@ describe('real Storybook 11 composeStory integration', () => {
     expect(getActiveCore()).toBeNull()
     expect(getStoryMetrics()).toBeNull()
     expect(OptedOut.reporting.reports.filter(entry => entry.type === 'performance')).toHaveLength(0)
+  })
+
+  it('invokes inner decorators synchronously without introducing a <Story /> React fiber boundary', async () => {
+    const innerDecoratorCalls: string[] = []
+    const trackDecorator: Decorator = (Story, context) => {
+      innerDecoratorCalls.push(context.id)
+      return Story(context)
+    }
+
+    const meta = {
+      title: 'Integration/DecoratorFiber',
+      component: SampleCard,
+      decorators: [trackDecorator],
+    } satisfies Meta<typeof SampleCard>
+
+    const Skipped = composeStory({args: {label: 'Skipped'}}, meta, reactPreviewAnnotations, 'Skipped')
+    const Profiled = composeStory(
+      {
+        args: {label: 'Profiled'},
+        parameters: {
+          performancePanel: {
+            report: true,
+            budgets: {fps: 0, maxFrameTime: 10_000, inferredDroppedFrames: 10_000},
+          },
+        },
+      },
+      meta,
+      reactPreviewAnnotations,
+      'Profiled',
+    )
+
+    // Calling the composed story runs inner decorators synchronously during Storybook's
+    // decoration pass rather than deferring them into a <Story /> React component fiber.
+    Skipped()
+    expect(innerDecoratorCalls).toEqual([Skipped.id])
+
+    innerDecoratorCalls.length = 0
+    Profiled()
+    expect(innerDecoratorCalls).toEqual([Profiled.id])
+
+    innerDecoratorCalls.length = 0
+    await Skipped.run({canvasElement: root ?? undefined})
+    expect(innerDecoratorCalls).toEqual([Skipped.id])
+
+    innerDecoratorCalls.length = 0
+    await Profiled.run({canvasElement: root ?? undefined})
+    expect(innerDecoratorCalls).toEqual([Profiled.id])
+    expect(getStoryMetrics()?.profilers[`Story(${Profiled.id})`]?.reactMountCount).toBe(1)
   })
 })

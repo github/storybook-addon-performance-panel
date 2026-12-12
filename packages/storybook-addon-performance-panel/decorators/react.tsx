@@ -79,14 +79,15 @@ const ReactProfilerBridge = memo(function ReactProfilerBridge({
  * It layers on top of the universal decorator to add React-specific metrics.
  */
 export const withReactProfiler: Decorator = (Story, ctx) => {
+  const viewMode: string | undefined = ctx.viewMode
   const params = ctx.parameters.performancePanel as PerformancePanelParameters | undefined
-  if (params?.disable || shouldSkipPreviewMonitoring(params)) {
-    return <Story />
+
+  // Invoke Story() directly rather than rendering <Story /> so inner decorators
+  // execute once during Storybook's decoration pass instead of becoming a React
+  // component fiber that re-runs on React re-renders or error-boundary retries.
+  if ((viewMode && viewMode !== 'story') || params?.disable || shouldSkipPreviewMonitoring(params)) {
+    return Story()
   }
 
-  return (
-    <ReactProfilerBridge storyId={ctx.id}>
-      <Story />
-    </ReactProfilerBridge>
-  )
+  return <ReactProfilerBridge storyId={ctx.id}>{Story()}</ReactProfilerBridge>
 }

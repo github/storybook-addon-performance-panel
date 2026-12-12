@@ -179,7 +179,10 @@ describe('v2 test API, headless collection, React profiler composition, and repo
         )
       }
 
-      const storyElement = withPerformanceMonitor(() => withReactProfiler(CounterStory, ctx), ctx) as React.ReactElement
+      const storyElement = withPerformanceMonitor(
+        () => withReactProfiler(() => <CounterStory />, ctx),
+        ctx,
+      ) as React.ReactElement
 
       const screen = await render(storyElement)
       await screen.getByRole('button', {name: 'Count: 0'}).click()
@@ -218,7 +221,10 @@ describe('v2 test API, headless collection, React profiler composition, and repo
         )
       }
 
-      const storyElement = withPerformanceMonitor(() => withReactProfiler(CounterStory, ctx), ctx) as React.ReactElement
+      const storyElement = withPerformanceMonitor(
+        () => withReactProfiler(() => <CounterStory />, ctx),
+        ctx,
+      ) as React.ReactElement
 
       const screen = await render(storyElement)
       await screen.getByRole('button', {name: 'Count: 0'}).click()
@@ -1194,12 +1200,13 @@ describe('headless / portable-story zero-cost opt-out', () => {
     }
 
     const ctx = makeCtx({id: 'headless-noop--default'})
-    const profilerResult = withReactProfiler(PlainStory, ctx) as React.ReactElement
-    // Must return <PlainStory /> directly without wrapping in <ReactProfilerBridge> / <React.Profiler>
+    const storyFn = () => <PlainStory />
+    const profilerResult = withReactProfiler(storyFn, ctx) as React.ReactElement
+    // Must invoke storyFn() directly without wrapping in <ReactProfilerBridge> or a <Story /> fiber
     expect(profilerResult.type).toBe(PlainStory)
 
     const screen = await render(
-      withPerformanceMonitor(() => withReactProfiler(PlainStory, ctx), ctx) as React.ReactElement,
+      withPerformanceMonitor(() => withReactProfiler(storyFn, ctx), ctx) as React.ReactElement,
     )
 
     expect(screen.getByTestId('plain-story').element().textContent).toBe('Plain')
@@ -1269,7 +1276,9 @@ describe('headless / portable-story zero-cost opt-out', () => {
       id: 'headless-report--story',
       parameters: {performancePanel: {report: true}},
     })
-    await render(withPerformanceMonitor(() => withReactProfiler(OptedInStory, ctx), ctx) as React.ReactElement)
+    await render(
+      withPerformanceMonitor(() => withReactProfiler(() => <OptedInStory />, ctx), ctx) as React.ReactElement,
+    )
 
     const metrics = getStoryMetrics()
     expect(metrics?.storyId).toBe('headless-report--story')
