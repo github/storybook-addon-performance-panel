@@ -211,4 +211,40 @@ describe('real Storybook 11 composeStory integration', () => {
       ]),
     )
   })
+
+  it('takes the zero-cost no-op path for non-opted-in stories in Vitest and clears any stale core', async () => {
+    const meta = {
+      title: 'Integration/OptOutCard',
+      component: SampleCard,
+    } satisfies Meta<typeof SampleCard>
+
+    const optedInStory = {
+      args: {label: 'Opted in'},
+      parameters: {
+        performancePanel: {
+          report: true,
+          budgets: {
+            fps: 0,
+            maxFrameTime: 10_000,
+            inferredDroppedFrames: 10_000,
+          },
+        },
+      },
+    } satisfies StoryObj<typeof meta>
+
+    const optedOutStory = {
+      args: {label: 'Opted out'},
+    } satisfies StoryObj<typeof meta>
+
+    const OptedIn = composeStory(optedInStory, meta, reactPreviewAnnotations, 'OptedIn')
+    const OptedOut = composeStory(optedOutStory, meta, reactPreviewAnnotations, 'OptedOut')
+
+    await OptedIn.run({canvasElement: root ?? undefined})
+    expect(getActiveCore()?.storyId).toBe(OptedIn.id)
+
+    await OptedOut.run({canvasElement: root ?? undefined})
+    expect(getActiveCore()).toBeNull()
+    expect(getStoryMetrics()).toBeNull()
+    expect(OptedOut.reporting.reports.filter(entry => entry.type === 'performance')).toHaveLength(0)
+  })
 })

@@ -95,6 +95,7 @@ function waitForFrames(count = 3): Promise<void> {
 
 describe('v2 test API, headless collection, React profiler composition, and report RPC', () => {
   beforeEach(() => {
+    vi.stubGlobal('__STORYBOOK_PREVIEW__', {})
     vi.clearAllMocks()
     disableHeadlessCollection()
     previewCore.setActiveCore(null)
@@ -108,6 +109,7 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       core.stop()
       previewCore.setActiveCore(null)
     }
+    vi.unstubAllGlobals()
   })
 
   describe('default zero-overhead behavior', () => {
@@ -1105,5 +1107,113 @@ describe('v2 test API, headless collection, React profiler composition, and repo
       vi.advanceTimersByTime(500)
       expect(getReportResponses()).toEqual([])
     })
+  })
+})
+
+describe('headless Vitest zero-cost opt-out', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    disableHeadlessCollection()
+    previewCore.setActiveCore(null)
+  })
+
+  afterEach(() => {
+    disableHeadlessCollection()
+    previewCore.getActiveCore()?.stop()
+    previewCore.setActiveCore(null)
+  })
+
+  it('skips core creation, channel listeners, and React profiler when neither report nor headless collection is enabled', async () => {
+    expect(previewCore.isHeadlessTestRunner()).toBe(true)
+
+    previewCore.installPreviewReportListener()
+    expect(mockChannel.on).not.toHaveBeenCalled()
+
+    function PlainStory() {
+      return <div data-testid="plain-story">Plain</div>
+    }
+
+    const ctx = makeCtx({id: 'vitest-noop--default'})
+    const profilerResult = withReactProfiler(PlainStory, ctx) as React.ReactElement
+    // Must return <PlainStory /> directly without wrapping in <ReactProfilerBridge> / <React.Profiler>
+    expect(profilerResult.type).toBe(PlainStory)
+
+    const screen = await render(
+      withPerformanceMonitor(() => withReactProfiler(PlainStory, ctx), ctx) as React.ReactElement,
+    )
+
+    expect(screen.getByTestId('plain-story').element().textContent).toBe('Plain')
+    expect(previewCore.getActiveCore()).toBeNull()
+    expect(getStoryMetrics()).toBeNull()
+    expect(mockChannel.on).not.toHaveBeenCalled()
+    expect(mockChannel.emit).not.toHaveBeenCalled()
+  })
+
+  it('warns in afterEachPerformanceReport when enableHeadlessCollection() is called after render', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const ctx = makeCtx({id: 'vitest-late-opt-in'})
+      withPerformanceMonitor(() => '<div />', ctx)
+      expect(previewCore.getActiveCore()).toBeNull()
+
+      enableHeadlessCollection()
+      await afterEachPerformanceReport({
+        ...ctx,
+        reporting: {addReport: vi.fn()},
+      } as unknown as AfterEachContext)
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('enableHeadlessCollection() was enabled after'))
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('keeps disable: true and non-story viewMode zero-cost with no channel listeners in headless Vitest', () => {
+    withPerformanceMonitor(
+      () => '<div />',
+      makeCtx({id: 'vitest-disabled', parameters: {performancePanel: {disable: true}}}),
+    )
+    expect(previewCore.getActiveCore()).toBeNull()
+    expect(mockChannel.on).not.toHaveBeenCalled()
+    expect(mockChannel.emit).not.toHaveBeenCalled()
+
+    withPerformanceMonitor(() => '<div />', makeCtx({id: 'vitest-docs', viewMode: 'docs'}))
+    expect(previewCore.getActiveCore()).toBeNull()
+    expect(mockChannel.on).not.toHaveBeenCalled()
+    expect(mockChannel.emit).not.toHaveBeenCalled()
+  })
+
+  it('clears a stale active core when transitioning from an opted-in story to a non-opted-in story', () => {
+    withPerformanceMonitor(
+      () => '<div />',
+      makeCtx({id: 'vitest-opted-in', parameters: {performancePanel: {report: true}}}),
+    )
+    expect(previewCore.getActiveCore()?.storyId).toBe('vitest-opted-in')
+
+    mockChannel.on.mockClear()
+    mockChannel.emit.mockClear()
+
+    withPerformanceMonitor(() => '<div />', makeCtx({id: 'vitest-opted-out'}))
+
+    expect(previewCore.getActiveCore()).toBeNull()
+    expect(mockChannel.on).not.toHaveBeenCalled()
+    expect(mockChannel.emit).not.toHaveBeenCalled()
+  })
+
+  it('monitors and profiles opted-in stories without emitting PROFILER_UPDATE over the channel', async () => {
+    function OptedInStory() {
+      return <div data-testid="opted-in-story">Opted in</div>
+    }
+
+    const ctx = makeCtx({
+      id: 'vitest-report--story',
+      parameters: {performancePanel: {report: true}},
+    })
+    await render(withPerformanceMonitor(() => withReactProfiler(OptedInStory, ctx), ctx) as React.ReactElement)
+
+    const metrics = getStoryMetrics()
+    expect(metrics?.storyId).toBe('vitest-report--story')
+    expect(metrics?.profilers['Story(vitest-report--story)']?.reactMountCount).toBe(1)
+    expect(mockChannel.emit).not.toHaveBeenCalledWith(PERF_EVENTS.PROFILER_UPDATE, expect.anything())
   })
 })
