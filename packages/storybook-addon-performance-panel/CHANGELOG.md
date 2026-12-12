@@ -1,5 +1,14 @@
 # @github-ui/storybook-addon-performance-panel
 
+## 2.1.0
+
+### Minor Changes
+
+- [#246](https://github.com/github/storybook-addon-performance-panel/pull/246) [`abd76f7`](https://github.com/github/storybook-addon-performance-panel/commit/abd76f76eff9f721561a0c4e9aae2d6e34a493dd) Thanks [@mattcosta7](https://github.com/mattcosta7)! - - Add a runner-agnostic zero-cost no-op decorator path outside live Storybook Preview (Vitest, Jest, Playwright CT, and other portable-story runners) when neither `parameters.performancePanel.report` nor `enableHeadlessCollection()` is enabled before render, skip preview channel listeners outside Storybook Preview, move preview report listener setup into `beforeAll`, and gate `PROFILER_UPDATE` emissions on active panel visibility (with replay when the panel opens).
+  - Invoke `Story()` directly in `withReactProfiler` (matching Storybook 11's `applyDecorators` contract so inner decorators run synchronously without an extra React fiber boundary) and skip `<ReactProfilerBridge>` on non-story view modes such as docs.
+  - Type `definePreviewAddon<PerformancePanelTypes>` (and export `PerformancePanelTypes`) so CSF Next `definePreview` stories receive typed `parameters.performancePanel` automatically.
+  - Deduplicate `preset.managerEntries` against Storybook 11's auto-discovered `./manager` entry so the manager bundle is registered once across root and subpath addon configurations.
+
 ## 2.0.0
 
 ### Major Changes
