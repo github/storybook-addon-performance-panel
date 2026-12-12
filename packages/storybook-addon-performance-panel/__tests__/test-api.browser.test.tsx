@@ -30,14 +30,18 @@ const {disableHeadlessCollection, enableHeadlessCollection, getStoryMetrics, get
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
+const SUPPORTED_ENTRY_TYPES = new Set(
+  typeof PerformanceObserver !== 'undefined' && Array.isArray(PerformanceObserver.supportedEntryTypes)
+    ? PerformanceObserver.supportedEntryTypes
+    : [],
+)
+
 const NEUTRAL_FRAME_BUDGETS = {
   fps: 0,
   maxFrameTime: 10_000,
   inferredDroppedFrames: 10_000,
-  longTasks: 10_000,
-  totalBlockingTime: 10_000,
-  loafCount: 10_000,
-  totalLoafBlockingDuration: 10_000,
+  ...(SUPPORTED_ENTRY_TYPES.has('longtask') ? {longTasks: 10_000, totalBlockingTime: 10_000} : {}),
+  ...(SUPPORTED_ENTRY_TYPES.has('long-animation-frame') ? {loafCount: 10_000, totalLoafBlockingDuration: 10_000} : {}),
 }
 
 type DecoratorContext = Parameters<typeof withPerformanceMonitor>[1]
