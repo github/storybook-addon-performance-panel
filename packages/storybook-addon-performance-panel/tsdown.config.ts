@@ -4,15 +4,7 @@ const NODE_TARGET = 'node24' // Minimum Node version (Node 24+)
 const isWatch = process.argv.includes('--watch')
 
 export default defineConfig(async () => {
-  // reading the three types of entries from package.json, which has the following structure:
-  // {
-  //  ...
-  //   "bundler": {
-  //     "managerEntries": ["./src/manager.ts"],
-  //     "previewEntries": ["./src/preview.ts", "./src/index.ts"]
-  //     "nodeEntries": ["./src/preset.ts"]
-  //   }
-  // }
+  // Bundle entry paths for managerEntries, previewEntries, and nodeEntries are relative to the addon package root.
   const packageJson = (await import('./package.json', {with: {type: 'json'}})).default
 
   const {
