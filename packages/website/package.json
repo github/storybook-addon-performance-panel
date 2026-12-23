@@ -11,9 +11,9 @@
   "dependencies": {
     "@fontsource-variable/mona-sans": "^5.3.1",
     "@github-ui/storybook-config": "*",
-    "@primer/octicons-react": "^19.43.0",
+    "@primer/octicons-react": "^19.43.1",
     "@primer/primitives": "^11.10.1",
-    "@primer/react": "^38.48.0",
+    "@primer/react": "^38.49.0",
     "@shikijs/vscode-textmate": "10.1.0",
     "@tanstack/react-router": "^1.171.0",
     "@tanstack/react-start": "^1.170.1",
@@ -23,7 +23,7 @@
   "devDependencies": {
     "@mdx-js/rollup": "^3.1.1",
     "@shikijs/rehype": "^4.6.1",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "lightningcss": "^1.33.0",
