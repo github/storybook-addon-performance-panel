@@ -34,7 +34,7 @@ jobs:
       - run: npm run build
       - name: Create release PR or publish
         id: changesets
-        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           version-script: npm run version-packages
